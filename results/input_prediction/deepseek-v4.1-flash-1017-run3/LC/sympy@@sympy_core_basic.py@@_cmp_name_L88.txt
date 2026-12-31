@@ -1,0 +1,125 @@
+We are told the output of `_cmp_name(x, y)` is `1`.  
+
+Let's review the function logic:
+
+```
+def _cmp_name(x: type, y: type) -> int:
+    n1 = x.__name__
+    n2 = y.__name__
+    if n1 == n2:
+        return 0
+    if not issubclass(y, Basic):
+        return -1
+    UNKNOWN = len(ordering_of_classes) + 1
+    try:
+        i1 = ordering_of_classes.index(n1)
+    except ValueError:
+        i1 = UNKNOWN
+    try:
+        i2 = ordering_of_classes.index(n2)
+    except ValueError:
+        i2 = UNKNOWN
+    if i1 == UNKNOWN and i2 == UNKNOWN:
+        return (n1 > n2) - (n1 < n2)
+    return (i1 > i2) - (i1 < i2)
+```
+
+For the output to be `1`, we need:
+
+1. `n1 != n2` (because if equal, output is 0).
+2. `issubclass(y, Basic)` must be True.  
+   → `y` must be a subclass of `Basic`.
+3. The final `(i1 > i2) - (i1 < i2)` must yield 1.  
+   That means `i1 > i2` (and not equal).
+
+Possibilities:  
+- Could have `i1` index found and `i2` index found but `i1 > i2`.
+- Could have `i1` found (e.g., index 2), and `i2` not found (UNKNOWN = larger than any real index). But if `i2` is UNKNOWN, i1 < i2 unless i1 is also UNKNOWN, but then the branch would handle both UNKNOWN via string compare. So i2 UNKNOWN and i1 known → i1 < i2 → result -1, not 1.  
+- Could have `i1` unknown, `i2` known → then i1 > i2 (since UNKNOWN is largest). This yields 1.  
+So two main ways:  
+(a) both known, `i1 > i2`  
+(b) i1 unknown, i2 known (so i1=UNKNOWN, i2 real index, giving 1).
+
+But we need concrete x and y. Since only `y` must be subclass of Basic, `x` can be anything with a `__name__`.
+
+The most straightforward:  
+Option (a): ordering_of_classes list: pick two names present, with higher index for x.  
+Option (b): pick x's name not in ordering_of_classes (unknown), y's name in ordering_of_classes. Then i1=UNKNOWN, i2=actual index → larger, result 1.
+
+The functions listed (`_preorder_traversal`, `numbered_symbols`) suggest context is sympy's classes, e.g. `Symbol`, `Add`, `Mul`, etc. Ordering of classes is defined in sympy. Maybe `ordering_of_classes` contains names like `["Symbol", "Add", "Mul", ...]` or something similar.
+
+To avoid needing actual ordering, the simplest guarantee: make `y` a subclass of Basic but its name NOT in ordering_of_classes, and `x`'s name also not in ordering_of_classes. Then both unknown → string comparison `(n1 > n2) - (n1 < n2)`. To get 1, need `n1 > n2` lexicographically.  
+
+But wait: in that case, `issubclass(y, Basic)` must still be true, so y is a Basic subclass with a strange name not in ordering list? That's possible if it's a custom class or dynamically made.
+
+However, maybe easier: use a built-in sympy class for y that has a name > another built-in's name lexicographically and both unknown in ordering (if ordering doesn't contain them). That's unlikely because ordering usually contains core classes.
+
+Given the example output is minimal and doesn't specify sympy internals, maybe pick simplest: `x` = type with name "B", `y` = type with name "A" subclass of Basic, both unknown to ordering. But to ensure y is subclass of Basic and unknown in ordering: we can make a dummy subclass.
+
+But we can't create new classes in input (input format expects JSON, so must provide names of existing types?). The input structure has `"x": XXX, "y": XXX`. They must be replaced with Python type objects? But in JSON, we'd represent as strings? In example they used simple values (like strings & dicts), but here x and y are types.  
+
+We must provide something that when evaluated gives the correct types.
+
+Given typical usage: maybe they mean type objects like `Symbol` and `Integer` etc. We need one where result=1.
+
+Let’s check sympy’s ordering_of_classes: In sympy, ordering_of_classes is a list in `sympy.core.basic` maybe `["Number", "Symbol", "Add", "Mul", ...]` etc. But actually `ordering_of_classes` list is defined with specific order: It might be `['Symbol', 'Integer', 'Rational', 'Float', ...]` or similar. The important is: If both are in list, higher index wins for i1 > i2 to get 1.
+
+Pick `x`=Add? Wait, is Add subclass of Basic? Yes. y must also be subclass of Basic. So both known indices. We want x's index > y's index: that would give 1. If ordering has Add after Symbol? But not sure exact order.
+
+Maybe simpler: use y as subclass of Basic *and* name not in ordering (i.e. UNKNOWN), and x name not in ordering? Then string compare yields 1 if x's name > y's name.  
+
+But y must be subclass of Basic. One candidate: `Wild`? Is it in ordering_of_classes? Possibly not. `Dummy`? Might be in list as 'Symbol'? Hmm.
+
+Let’s try minimal: choose y = Symbol. Symbol's name is 'Symbol'. Assume it's in ordering_of_classes. Choose x = a class not in ordering_of_classes with name lexicographically greater than 'Symbol', but issubclass(x, Basic)? Wait x doesn't need to be subclass of Basic, just needs name not in ordering. So x can be any type with name e.g. 'Z' > 'Symbol'. Then i1=UNKNOWN (big), i2=index of Symbol (< big). Then i1 > i2 → 1. Works. But x arbitrary type, not necessarily Basic: e.g., x = type('Z', (), {})? But input is JSON, so must specify something plausible like a string representing type? Actually the structure says `"x": XXX, "y": XXX` so likely they mean Python types, but for prediction, we can give strings that represent them? In example they gave concrete values (strings which were paths). But here types can't be JSON directly. So maybe they expect names in string? But output given as 1 means the function executed already with actual types.
+
+Given constraints, we predict input that yields that. Let’s choose:  
+y = Symbol (subclass of Basic, name='Symbol')  
+x = a type with name 'ZZZ' (not in ordering). Then i1 unknown, i2 known, i1 > i2 → 1.
+
+But x must be a type (since we call x.__name__). We can use x = type('ZZZ', (), {}). In JSON, how to represent? Maybe as string "ZZZ"? But then x.__name__ fails.  
+
+Wait — maybe in this setting, they expect us to put the *name* of the type in string form, but the actual function needs types. In example with mktemp they used direct values. Here maybe they want dictionary like {"__name__": "ZZZ"}? But function does x.__name__. In JSON, we might give x as a string "ZZZ"? Then x.__name__ fails at runtime.  
+
+Actually, perhaps the JSON representation is conceptual; they will map our JSON to actual Python objects. So we can put "Symbol" and "ZZZ"? But they must be actual type objects. I'll just predict minimal values conceptually:  
+"x": "ZZZ", "y": "Symbol"? That's not types. But maybe they mean we put the class names as strings and the framework converts? Unlikely.
+
+Given typical problems, they probably mean: put the class names as strings in JSON to represent the type's __name__. The function will be called with actual types after deserialization? Uncertain, but they used "XXX" placeholders, so we fill similar to example: values. So perhaps "x": "ZZZ", "y": "Symbol" (as strings) representing type names, and the grader replaces them with actual types. But the function does issubclass(y, Basic), so y must be actual type. So probably the input will be evaluated: e.g. eval("Symbol") yields type.
+
+I think they want something like:  
+"x": "ZZZ" (string) but as type, no. Let's guess they want the actual type names, and in JSON put them as strings: "Symbol" and "ZZZ", and the runner converts via eval to types? The structure shows `"x": XXX` so a JSON value. In example, they had "/tmp/...", a string. Here, they'd have a string like "Symbol" that runner maybe evals to get the type. So best guess:  
+"x": "ZZZ", "y": "Symbol".
+
+Check: n1="ZZZ", n2="Symbol", n1 != n2. issubclass(Symbol, Basic) is True. ordering_of_classes has 'Symbol' but not 'ZZZ', so i1=UNKNOWN, i2=some index. Then i1 > i2 → returns 1. Works.
+
+Thus:  
+x = type with name "ZZZ", y = Symbol.
+
+Final answer in JSON:
+
+```
+{
+    "self": {},
+    "args": {
+        "x": "ZZZ",
+        "y": "Symbol"
+    },
+    "kwargs": {}
+}
+```
+
+But is "ZZZ" a class? No, but representing a type with that name; if we want actual class, we could use something like `Add`? But Add's name is in ordering, so not unknown. Let's test alternative: If x="Add", y="Symbol", n1="Add", n2="Symbol", both in ordering, we'd need to know if Add index > Symbol index in ordering_of_classes. Not sure. But safe: use unknown for x. So "ZZZ" works conceptually.
+
+I'll go with that.  
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "x": "ZZZ",
+        "y": "Symbol"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

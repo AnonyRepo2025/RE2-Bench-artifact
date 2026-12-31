@@ -1,0 +1,160 @@
+We begin by analyzing each branch point in `type_of_target` under the given input:
+
+**Given input**  
+`y` is a string representation of an array. It's not actually an array object yet, but in this function, this string will eventually get converted via `check_array`. First we track branches until that conversion.
+
+---
+
+**Line 13–17**: `_raise_or_return` is only called later.  
+The first branch marker appears at **line 16** inside `_raise_or_return`, but we need to see if it's called.  
+- The input is a 1D array of ints [0,1].  
+- Its ndim is 1, shape is (100,) — not empty.  
+- It's not sparse, dtype will be int, not object-with-non-str, etc.  
+Actually, the first mandatory branch check:
+
+---
+
+**Line 24**: `if not valid:`  
+`valid` is `(isinstance(y, Sequence) or issparse(y) or hasattr(y, "__array__")) and not isinstance(y,str)`.  
+Given `y` is a string (`"array([...])"`) → `isinstance(y, str)` is True → the condition fails because of `and not isinstance(y, str)`.  
+So `valid` evaluates to `False`.  
+`not valid` is True → branch taken → ['Y']  
+That means it raises ValueError at line 25 immediately.  
+No further code executes. So all remaining branch markers are never reached: they should get empty lists? In these tasks, they only record if encountered. So for unencountered ones, they have no entries (empty list).
+
+But the instructions: for each time branch point is encountered — if not encountered, then empty list. Yes.
+
+---
+
+**Line 30**: `if sparse_pandas:` — not reached → `taken=[]`  
+**Line 33**: `if is_multilabel(y):` — not reached → `taken=[]`  
+**Line 47**: `if not issparse(y):` — not reached  
+**Line 51**: `if str(e).startswith(...)` — not reached  
+**Line 58**: `if isinstance(first_row_or_val, bytes):` — not reached  
+**Line 78**: `if y.ndim not in (1,2):` — not reached  
+**Line 80**: `if not min(y.shape):` — not reached  
+**Line 84**: `if not issparse(y) and y.dtype == object and not isinstance(y.flat[0], str):` — not reached  
+**Line 87**: `if y.ndim == 2 and y.shape[1] > 1:` — not reached  
+**Line 92**: `if xp.isdtype(y.dtype, "real floating"):` — not reached  
+**Line 95**: `if xp.any(data != xp.astype(integral_data, y.dtype)):` — not reached  
+**Line 99**: `if issparse(first_row_or_val):` — not reached  
+**Line 101**: `if cached_unique(y).shape[0] > 2 or (y.ndim == 2 and len(first_row_or_val) > 1):` — not reached  
+
+Also line 16 in `_raise_or_return` not reached.
+
+So only one branch encountered and taken: line 24 taken=['Y'].
+
+---
+
+Final check: The input is given as a **string** representation of an array. Indeed the `y` is a string, making it invalid directly.
+
+---
+
+**[ANSWER]**
+```python
+1 import warnings
+2 from collections.abc import Sequence
+3 from scipy.sparse import issparse
+4 from sklearn.utils._array_api import get_namespace
+5 from sklearn.utils._unique import attach_unique, cached_unique
+6 from sklearn.utils.fixes import VisibleDeprecationWarning
+7 from sklearn.utils.validation import _assert_all_finite, _num_samples, check_array
+8 
+9 def type_of_target(y, input_name="", raise_unknown=False):
+10     xp, is_array_api_compliant = get_namespace(y)
+11 
+12     def _raise_or_return():
+13         if raise_unknown:
+14             input = input_name if input_name else "data"
+15             raise ValueError(f"Unknown label type for {input}: {y!r}")
+16         else: ## [BRANCH]taken=[] [/BRANCH]
+17             return "unknown"
+18 
+19     valid = (
+20         (isinstance(y, Sequence) or issparse(y) or hasattr(y, "__array__"))
+21         and not isinstance(y, str)
+22     ) or is_array_api_compliant
+23 
+24     if not valid: ## [BRANCH]taken=['Y'][/BRANCH]
+25         raise ValueError(
+26             "Expected array-like (array or non-string sequence), got %r" % y
+27         )
+28 
+29     sparse_pandas = y.__class__.__name__ in ["SparseSeries", "SparseArray"]
+30     if sparse_pandas: ## [BRANCH]taken=[] [/BRANCH]
+31         raise ValueError("y cannot be class 'SparseSeries' or 'SparseArray'")
+32 
+33     if is_multilabel(y): ## [BRANCH]taken=[] [/BRANCH]
+34         return "multilabel-indicator"
+35 
+36     check_y_kwargs = dict(
+37         accept_sparse=True,
+38         allow_nd=True,
+39         ensure_all_finite=False,
+40         ensure_2d=False,
+41         ensure_min_samples=0,
+42         ensure_min_features=0,
+43     )
+44 
+45     with warnings.catch_warnings():
+46         warnings.simplefilter("error", VisibleDeprecationWarning)
+47         if not issparse(y): ## [BRANCH]taken=[] [/BRANCH]
+48             try:
+49                 y = check_array(y, dtype=None, **check_y_kwargs)
+50             except (VisibleDeprecationWarning, ValueError) as e:
+51                 if str(e).startswith("Complex data not supported"): ## [BRANCH]taken=[] [/BRANCH]
+52                     raise
+53 
+54                 y = check_array(y, dtype=object, **check_y_kwargs)
+55 
+56     try:
+57         first_row_or_val = y[[0], :] if issparse(y) else y[0]
+58         if isinstance(first_row_or_val, bytes): ## [BRANCH]taken=[] [/BRANCH]
+59             raise TypeError(
+60                 "Support for labels represented as bytes is not supported. Convert "
+61                 "the labels to a string or integer format."
+62             )
+63         if (
+64             not hasattr(first_row_or_val, "__array__")
+65             and isinstance(first_row_or_val, Sequence)
+66             and not isinstance(first_row_or_val, str)
+67         ):
+68             raise ValueError(
+69                 "You appear to be using a legacy multi-label data"
+70                 " representation. Sequence of sequences are no"
+71                 " longer supported; use a binary array or sparse"
+72                 " matrix instead - the MultiLabelBinarizer"
+73                 " transformer can convert to this format."
+74             )
+75     except IndexError:
+76         pass
+77 
+78     if y.ndim not in (1, 2): ## [BRANCH]taken=[] [/BRANCH]
+79         return _raise_or_return()
+80     if not min(y.shape): ## [BRANCH]taken=[] [/BRANCH]
+81         if y.ndim == 1:
+82             return "binary"
+83         return _raise_or_return()
+84     if not issparse(y) and y.dtype == object and not isinstance(y.flat[0], str): ## [BRANCH]taken=[] [/BRANCH]
+85         return _raise_or_return()
+86 
+87     if y.ndim == 2 and y.shape[1] > 1: ## [BRANCH]taken=[] [/BRANCH]
+88         suffix = "-multioutput"
+89     else:
+90         suffix = ""
+91 
+92     if xp.isdtype(y.dtype, "real floating"): ## [BRANCH]taken=[] [/BRANCH]
+93         data = y.data if issparse(y) else y
+94         integral_data = xp.astype(data, xp.int64)
+95         if xp.any(data != xp.astype(integral_data, y.dtype)): ## [BRANCH]taken=[] [/BRANCH]
+96             _assert_all_finite(data, input_name=input_name)
+97             return "continuous" + suffix
+98 
+99     if issparse(first_row_or_val): ## [BRANCH]taken=[] [/BRANCH]
+100         first_row_or_val = first_row_or_val.data
+101     if cached_unique(y).shape[0] > 2 or (y.ndim == 2 and len(first_row_or_val) > 1): ## [BRANCH]taken=[] [/BRANCH]
+102         return "multiclass" + suffix
+103     else:
+104         return "binary"
+```
+[/ANSWER]

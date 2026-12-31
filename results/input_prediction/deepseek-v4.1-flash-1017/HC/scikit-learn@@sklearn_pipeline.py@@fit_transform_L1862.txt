@@ -1,0 +1,117 @@
+We are told the given output is:
+
+```
+[[1., 1., 1., 0.],
+ [1., 1., 0., 1.]]
+```
+
+That’s a 2×4 array — two samples, four features total from the feature union.
+
+`fit_transform` works by fitting each transformer and stacking their outputs horizontally (`np.hstack`).
+
+That means:
+
+- We have `transformer_list` producing in total 4 columns.
+- First two columns `[1., 1.]` and `[1., 1.]` across both samples: both samples have value 1 for first two features → likely from a transformer producing constant ones. This could be `'passthrough'`? Passthrough would give original X. Let’s check:
+  
+  For sample 1: first two features 1, 1, then 3rd 1, 4th 0.
+  For sample 2: first two features 1, 1, then 3rd 0, 4th 1.
+
+Possibility: one transformer produces the first two columns, another the last two. The last two look like dummy/one-hot: `[1, 0]` for sample 1 and `[0, 1]` for sample 2 — could be `OneHotEncoder` on a categorical feature with two categories (but note first two features also constant 1, so maybe that's from `FunctionTransformer` returning ones, or `passthrough` with X having 1’s?).
+
+Check the first two columns: all ones — maybe from a transformer that always outputs array of ones of shape `(n_samples, 2)`? Or X had two features equal to 1 for both samples, and passthrough gives that.
+
+If X input was `[[1, 1], [1, 1]]`, and a transformer "passthrough" outputs X → first two columns all ones. Then a second transformer (like `OneHotEncoder`) transforms something else into last two columns pattern.
+
+But wait — transformer_list receives X, y — both transformers get same X. The OneHotEncoder probably works on a single feature from X? Actually no — it must take X as input. If X is `[[1, 1], [1, 1]]`, two identical samples, then OneHotEncoder on a categorical feature? That would produce same output for both rows, but here last two columns differ ([1,0] vs [0,1]) — so X can't be identical across rows. So X differs in some feature that the OneHotEncoder uses.
+
+Maybe X = `[[1, 1], [1, 2]]`? Then last two columns from OneHotEncoder on second feature (values 1 and 2 → categories 0 and 1?).
+
+Wait: first two columns are all ones (from passthrough?), but passthrough would give first feature [1,1], second feature [1,2] — but output first two columns are [1,1] and [1,1] — so second feature would have to be 1 for both? That conflicts.
+
+Perhaps first transformer is a `FunctionTransformer` returning constant ones array shape (n_samples, 2). Then second transformer is OneHotEncoder on some feature.
+
+But — output has 4 columns: 2 from ones-transformer, 2 from OneHotEncoder. OneHotEncoder must be given X somehow, maybe using a column selector inside a pipeline? But here transformer_list is direct estimators; OneHotEncoder categorizes all features? If X = `[[0], [1]]`, OneHotEncoder gives [[1,0],[0,1]]; that's exactly the last two columns. If first transformer is "passthrough", it would output X → shape (2,1), giving only 1 column, not 2. So first transformer must output 2 columns all ones.
+
+Maybe X = `[[0, 1], [1, 1]]`? Then:
+
+- Passthrough: columns [0,1] and [1,1] → not all ones.
+So not passthrough.
+
+Maybe X = `[[1,1], [1,1]]` and OneHotEncoder applied to y? No — transformers get X only.
+
+Alternative: Maybe X has two features: first feature all 1's (passthrough first column), second transformer is OneHotEncoder on second feature? But then output columns would be: 1st column from first transformer, next two columns from OHE, total 3 columns. But we have 4 — so each transformer outputs 2 columns.
+
+Perhaps:
+
+transformer 1: `FunctionTransformer(lambda X: np.ones((X.shape[0], 2)))` → gives first two columns of ones.
+transformer 2: `OneHotEncoder()` on X if X is single categorical feature `[[0], [1]]` → gives last two columns [[1,0],[0,1]] exactly.
+
+Check shape: X for fit_transform is passed to both transformers. If transformer1 ignores X and returns ones(2,2), fine. Transformer2 sees X=[[0],[1]] and OHE produces 2 columns.
+
+X=[[0],[1]] — but wait, first transformer sees same X=[[0],[1]] shape (2,1) but returns shape (2,2) ones. Possible with FunctionTransformer custom function.
+
+This matches output exactly:
+
+Sample1: [1,1] (ones) + [1,0] (OHE for category 0) → [1,1,1,0]
+Sample2: [1,1] (ones) + [0,1] (OHE for category 1) → [1,1,0,1]
+
+That works.
+
+But maybe simpler: X = [[0], [1]]? Or X = [[1], [2]]? Either works for OHE categories.
+
+Given the first transformer returns ones regardless, X can be anything with 2 samples. But OHE needs 2 distinct categories.
+
+Maybe the given example is from sklearn docs/tests? Possibly:
+transformer_list = [("ones", FunctionTransformer(lambda X: np.ones((len(X), 2)))), ("ohe", OneHotEncoder())]
+But then OHE expects categories as integers or strings; if X=[[0],[1]], OHE works.
+
+But wait: FeatureUnion calls `_parallel_func`, each transformer's fit_transform is called with X. Both receive same X.
+
+For OHE to produce [[1,0],[0,1]], X must have values that OHE sees as two categories.
+
+Let’s choose X = [[0], [1]] — simple, integer-coded categories.
+
+Then ones-transformer returns ones shape (2,2), OHE returns (2,2) as above → hstack → (2,4) output matches.
+
+So:
+
+- transformer_list = [("ones", FunctionTransformer(lambda X: np.ones((X.shape[0], 2)))), ("ohe", OneHotEncoder())]
+- n_jobs = None
+- transformer_weights = None
+- verbose = False (since no log messages appear)
+- verbose_feature_names_out = True (default)
+- X = [[0], [1]]
+- y = None (since default)
+
+That fits.
+
+But check: `FunctionTransformer(lambda X: np.ones((X.shape[0], 2)))` — `fit_transform` calls `fit` then `transform`; FunctionTransformer’s `fit` returns self, transform applies func → good.
+
+Yes, `FeatureUnion` calls each transformer’s `fit_transform` if available (func=_fit_transform_one) which calls `fit_transform` of transformer if it has it. OneHotEncoder has fit_transform.
+
+So all good.
+
+Thus final input:
+
+[INPUT]
+```
+{
+    "self": {
+        "transformer_list": [
+            ["ones", {"py/object": "sklearn.preprocessing._function_transformer.FunctionTransformer", "func": {"py/function": "numpy.ones"}}],
+            ["ohe", {"py/object": "sklearn.preprocessing._encoders.OneHotEncoder"}]
+        ],
+        "n_jobs": null,
+        "transformer_weights": null,
+        "verbose": false,
+        "verbose_feature_names_out": true
+    },
+    "args": {
+        "X": [[0], [1]],
+        "y": null
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

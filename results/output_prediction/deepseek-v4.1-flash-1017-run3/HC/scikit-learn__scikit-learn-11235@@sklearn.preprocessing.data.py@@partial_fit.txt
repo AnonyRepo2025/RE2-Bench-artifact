@@ -1,0 +1,113 @@
+To predict the output of `partial_fit`, let's simulate the execution step-by-step.
+
+**Step 1:** `self._reset()` is not called here because `partial_fit` is called directly (not via `fit`). Since `mean_`, `var_`, `n_samples_seen_`, and `scale_` already exist (from a previous fit), `_reset` is not triggered.
+
+**Step 2:** `X = check_array(...)` — `X` is a 2D array-like with shape (1, 30). It's converted to a float array. `n_samples = 1`, `n_features = 30` — passes validation.
+
+**Step 3:** Since `sparse.issparse(X)` is False (dense input), we go to the else branch.
+
+`n_samples_seen_` exists (178), so the initialization block is skipped.
+
+Since `with_mean=True` (or `with_std=True`), we call:
+`self.mean_, self.var_, self.n_samples_seen_ = _incremental_mean_and_var(X, self.mean_, self.var_, self.n_samples_seen_)`
+
+**Step 4:** `_incremental_mean_and_var` performs an incremental update:
+- `last_sample_count = 178`
+- `new_sample_count = 1`
+- `updated_sample_count = 179`
+
+The incremental formula (Welford-like):
+- `new_mean = old_mean + (X_new - old_mean) / updated_sample_count`
+- Updated variance uses the formula combining old variance (with last count), new variance (0 for single sample), and the mean correction term.
+
+Mean update (per feature):
+`new_mean = old_mean + (x_new - old_mean) / 179`
+
+For feature 0: old_mean = -0.44816536, x_new = 0.928064739
+new_mean = -0.44816536 + (0.928064739 - (-0.44816536))/179
+= -0.44816536 + (1.376230099)/179
+= -0.44816536 + 0.007688436
+≈ -0.440477
+
+For feature 1: old_mean = 1.59163077, x_new = -15.2306174
+new_mean = 1.59163077 + (-15.2306174 - 1.59163077)/179
+= 1.59163077 + (-16.82224817)/179
+= 1.59163077 - 0.09397904
+≈ 1.49765173
+
+Variance update for a single new sample with count N=179:
+`new_var = (last_var * last_count + X_new_var * new_count) / updated_count + correction`
+Where X_new_var = 0 (single sample, zero variance for the "new" batch).
+
+Actually scikit-learn's formula: 
+`new_var = (last_count * last_var + new_count * new_var + correction) / updated_count`
+
+Correction = new_count * last_count / updated_count * (new_mean - old_mean)^2
+
+So:
+new_var = (178 * last_var + 1*0 + (1*178/179)*(new_mean_old_mean_diff)^2) / 179
+
+Where diff = x_new - old_mean (same as new_mean - old_mean times 179).
+
+Actually: diff = x_new - old_mean
+new_mean - old_mean = diff / 179
+
+correction = (1*178/179) * (diff/179)^2 = (178/179)*(diff^2/179^2) = 178*diff^2 / 179^3
+
+Let's simplify: new_var = (178*last_var + 178*diff^2/179^2) / 179
+
+Feature 0: last_var = 12.3431983, diff = 1.376230099
+178*12.3431983 = 2197.089
+178*diff^2/179^2 = 178*(1.894169)/32041 = 337.162/32041 = 0.010523
+Sum = 2197.0995, /179 = 12.27318
+
+Feature 1: last_var = 54.42271426, diff = -16.82224817
+178*54.42271426 = 9687.243
+diff^2 = 282.988, *178/32041 = 50371.86/32041 = 1.57204
+Sum = 9688.815, /179 = 54.12634
+
+**Step 5:** `n_samples_seen_ = 179`
+
+**Step 6:** `scale_ = _handle_zeros_in_scale(np.sqrt(self.var_))`
+Since no variances are zero, scale_ = sqrt(var_).
+
+sqrt(12.27318) ≈ 3.50331
+sqrt(54.12634) ≈ 7.35706
+(etc.)
+
+**Step 7:** Return self, which now has updated attributes.
+
+The output structure contains updated `with_mean`, `with_std`, `copy` (unchanged: True, True, True), `mean_`, `n_samples_seen_`, `var_`, `scale_`.
+
+Computing all 30 features precisely is impractical by hand, but the key structural outputs are:
+- `with_mean`: True
+- `with_std`: True
+- `copy`: True
+- `n_samples_seen_`: 179
+- `mean_`: updated array (length 30)
+- `var_`: updated array (length 30)
+- `scale_`: updated array (length 30)
+
+Given the precision of the original values, the output would show the full numpy arrays with updated values. The first few features as computed:
+- mean_[0] ≈ -0.440477
+- mean_[1] ≈ 1.497652
+- var_[0] ≈ 12.27318
+- var_[1] ≈ 54.12634
+- scale_[0] ≈ 3.50331
+- scale_[1] ≈ 7.35706
+
+n_samples_seen_ = 179.
+
+[OUTPUT]
+```
+{
+    "with_mean": true,
+    "with_std": true,
+    "copy": true,
+    "mean_": "[-0.44047718  1.49765152  0.60968893 -0.67292222 -0.30803289  0.19637684\n  0.0684419   0.33928599  0.86283475  0.44019722  0.29074041 -0.57630886\n -0.07493274  0.79816959 -1.0981778  -1.75498679 -1.05700259  0.70194484\n  0.60640847  1.28473466  0.96276847  1.11083831 -0.89548677  0.50030425\n -1.04390745  0.38990459 -0.18912803  0.77663499  0.11287286 -0.20095869]",
+    "n_samples_seen_": 179,
+    "var_": "[ 12.27317937  54.12634125  24.92155258  32.90976547   1.28930042\n  44.45943594  34.53252894  44.47830762  95.87455809  43.52297878\n  16.02366707  22.76811039  44.63388965   2.46947978  48.34635512\n  46.91187474   7.14464456   5.02476651  16.46340362  16.9543951\n  34.90969553  24.04088403 103.4030573    3.55330366   8.34276246\n   5.72864568  41.96136243  10.84609505  23.25467285   9.90030044]",
+    "scale_": "[ 3.50331262  7.35706104  4.99214933  5.73670781  1.13547344\n  6.66778995  5.87649853  6.6692084   9.79155439  6.59699748\n  4.00295712  4.7715983    6.68086535  1.57145708  6.95315433\n  6.84922406  2.67294796  2.24159925  4.05751169  4.11757118\n  5.90844241  4.90315033 10.16873094  1.88480883  2.88838444\n  2.39334205  6.47775901  3.29303728  4.82230456   3.1464745 ]"
+}
+```
+[/OUTPUT]

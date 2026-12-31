@@ -1,0 +1,131 @@
+[THOUGHT]
+**Setup:** `poly` is a `Polygon`, `expr` is a list of six expressions, and `max_degree=3`.
+
+**Lines 13-21:**
+- Line 14: `clockwise` is False, so the `if` is not taken. → `['N']`
+- Lines 15, 17: inside the `clockwise` block, never reached. → `[]`
+- Line 21: `isinstance(poly, Polygon)` is True. → `['Y']`
+- Lines 24, 35, 38: the `elif`/`else` branches belong to the `Polygon` check, which was already taken. → `[]`
+
+**Lines 44-50:**
+- Line 44 is inside the `else` at line 38, which is never executed. → `[]`
+- Line 48: `max_degree` is 3, not None. → `['Y']`
+- Line 50: `expr` is not None. → `['Y']`
+
+**Line 52-56 (filtering loop over the 6 expressions):** I assume `decompose` returns a dict keyed by total degree for monomials, and `{0: value}` for constants and single symbols.
+- `1`: constant, key 0 → line 54 True → `Y`
+- `x`: symbol, key 0 → `Y`
+- `y`: symbol, key 0 → `Y`
+- `x*y`: product, key 2 → line 54 False → line 56 evaluated: degree 2 ≤ 3 → `Y`
+- `x**2*y`: product, key 3 → line 54 False → line 56: degree 3 ≤ 3 → `Y`
+- `x*y**2`: product, key 3 → line 54 False → line 56: degree 3 ≤ 3 → `Y`
+
+So line 54 gets Y,Y,Y,N,N,N and line 56 gets Y,Y,Y (it only runs when line 54 is False). All six expressions are kept.
+
+**Line 60:** `expr` was rebuilt as a list, so `not isinstance(expr, list)` is False. → `['N']`
+
+**Line 63:** `hp_params[0][0]` is a 2-component normal vector for a 2D polygon, so `len(...) == 3` is False. → `['N']`. The `else` at line 66 runs. → `['Y']`
+
+**Line 69:** `expr` is not None. The `if` is not taken and no `return` happens. The `if` line gets `['N']`. (Note: the `if expr is None` at line 69 is the only check there.)
+
+**Lines 72-75 (loop over 6 polynomials):**
+- Each poly is new, so `poly not in result` is True for all six → line 74: `['Y']*6`
+- None of them is zero, so `poly.is_zero` is falsy for all six → line 75: `['N']*6`
+
+**Lines 87-90:** Unreachable, since the function returns at line 85. → `[]` (no branch markers there).
+
+[/THOUGHT]
+
+[ANSWER]
+1   from functools import cmp_to_key
+2   from sympy.abc import x, y, z
+3   from sympy.core import S, diff, Expr, Symbol
+4   from sympy.core.sympify import _sympify
+5   from sympy.geometry import Segment2D, Polygon, Point, Point2D
+6   from sympy.polys.polytools import LC, gcd_list, degree_list, Poly
+7   from sympy.simplify.simplify import nsimplify
+8   from sympy.plotting.plot import Plot, List2DSeries
+9   from sympy.plotting.plot import plot3d, plot
+10
+11
+12
+13  def polytope_integrate(poly, expr=None, *, clockwise=False, max_degree=None):
+14      if clockwise: ## [BRANCH]taken=['N'][/BRANCH]
+15          if isinstance(poly, Polygon): ## [BRANCH]taken=[][/BRANCH]
+16              poly = Polygon(*point_sort(poly.vertices), evaluate=False)
+17          else: ## [BRANCH]taken=[][/BRANCH]
+18              raise TypeError("clockwise=True works for only 2-Polytope"
+19                              "V-representation input")
+20
+21      if isinstance(poly, Polygon): ## [BRANCH]taken=['Y'][/BRANCH]
+22          hp_params = hyperplane_parameters(poly)
+23          facets = poly.sides
+24      elif len(poly[0]) == 2: ## [BRANCH]taken=[][/BRANCH]
+25          plen = len(poly)
+26          if len(poly[0][0]) == 2:
+27              intersections = [intersection(poly[(i - 1) % plen], poly[i],
+28                                            "plane2D")
+29                               for i in range(0, plen)]
+30              hp_params = poly
+31              lints = len(intersections)
+32              facets = [Segment2D(intersections[i],
+33                                  intersections[(i + 1) % lints])
+34                        for i in range(0, lints)]
+35          else: ## [BRANCH]taken=[][/BRANCH]
+36              raise NotImplementedError("Integration for H-representation 3D"
+37                                        "case not implemented yet.")
+38      else: ## [BRANCH]taken=[][/BRANCH]
+39          vertices = poly[0]
+40          facets = poly[1:]
+41          hp_params = hyperplane_parameters(facets, vertices)
+42
+43          if max_degree is None:
+44              if expr is None: ## [BRANCH]taken=[][/BRANCH]
+45                  raise TypeError('Input expression must be a valid SymPy expression')
+46              return main_integrate3d(expr, facets, vertices, hp_params)
+47
+48      if max_degree is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+49          result = {}
+50          if expr is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+51              f_expr = []
+52              for e in expr:
+53                  _ = decompose(e)
+54                  if len(_) == 1 and not _.popitem()[0]: ## [BRANCH]taken=['Y','Y','Y','N','N','N'][/BRANCH]
+55                      f_expr.append(e)
+56                  elif Poly(e).total_degree() <= max_degree: ## [BRANCH]taken=['Y','Y','Y'][/BRANCH]
+57                      f_expr.append(e)
+58              expr = f_expr
+59
+60          if not isinstance(expr, list) and expr is not None: ## [BRANCH]taken=['N'][/BRANCH]
+61              raise TypeError('Input polynomials must be list of expressions')
+62
+63          if len(hp_params[0][0]) == 3: ## [BRANCH]taken=['N'][/BRANCH]
+64              result_dict = main_integrate3d(0, facets, vertices, hp_params,
+65                                             max_degree)
+66          else: ## [BRANCH]taken=['Y'][/BRANCH]
+67              result_dict = main_integrate(0, facets, hp_params, max_degree)
+68
+69          if expr is None:
+70              return result_dict
+71
+72          for poly in expr:
+73              poly = _sympify(poly)
+74              if poly not in result: ## [BRANCH]taken=['Y','Y','Y','Y','Y','Y'][/BRANCH]
+75                  if poly.is_zero: ## [BRANCH]taken=['N','N','N','N','N','N'][/BRANCH]
+76                      result[S.Zero] = S.Zero
+77                      continue
+78                  integral_value = S.Zero
+79                  monoms = decompose(poly, separate=True)
+80                  for monom in monoms:
+81                      monom = nsimplify(monom)
+82                      coeff, m = strip(monom)
+83                      integral_value += result_dict[m] * coeff
+84                  result[poly] = integral_value
+85          return result
+86
+87      if expr is None:
+88          raise TypeError('Input expression must be a valid SymPy expression')
+89
+90      return main_integrate(expr, facets, hp_params)
+91
+[/ANSWER]

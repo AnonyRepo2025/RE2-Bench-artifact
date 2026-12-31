@@ -1,0 +1,82 @@
+We need `_eval_is_zero` to return `False`.  
+The logic:
+1. `_eval_is_zero_infinite_helper` returns `(seen_zero, seen_infinite)`.
+2. `_eval_is_zero` returns `False` when `seen_zero is False`.
+3. To get `seen_zero is False`, the helper must set `seen_zero` to `False` and never to `True` or `None`.
+4. Looking at the loop:
+   - If any argument has `is_zero == True`, then `seen_zero` becomes `True`, unless `seen_infinite` is already `True` (early exit with `None, None`).
+   - If an argument has `is_infinite == True` first, then `seen_infinite` becomes `True`, then later if some arg `is_zero == True`, we early exit and get `(None, None)` — but we don't want that.
+   - To avoid setting `seen_zero` to anything but `False`, all arguments must have `is_zero` not True and not None; they must have `is_zero == False`.
+   - But also to keep `seen_infinite` as False (because if `seen_infinite` becomes True, then later encounter `is_zero == None`? Wait, if seen_zero=False and a.is_zero is None, it would check `if seen_infinite is not False` — but if seen_infinite is True it returns None,None; if seen_infinite is still False, then sets seen_zero=None (bad for us, we want seen_zero=False). So to keep seen_zero=False all through: any argument with `is_zero == None` will set seen_zero to None unless seen_infinite is not False (early exit None). So we must have no arguments with `is_zero == None` either. Similarly, we can have `is_infinite` be False or None but not True? Wait if is_infinite is None, then in the else branch: `if seen_infinite is False and a.is_infinite is None: if seen_zero is not False: return None,None; seen_infinite=None`. But seen_zero=False at this point (assuming no zeros seen), so seen_zero is not False? Actually seen_zero is False here, so condition `if seen_zero is not False` is False, so proceed to set seen_infinite=None — that’s okay? However, if seen_infinite becomes None, that’s fine for seen_zero? Later if seen_infinite is None and we find an arg with `is_zero=True`, then seen_infinite is not False (None), so return None,None. But we don't want any is_zero=True. So we might not care if seen_infinite is None as long as no is_zero True or None later.
+
+5. Simpler: All args must have `is_zero == False`. Because:
+   - If any `is_zero=True`, seen_zero=True → final seen_zero True (unless overridden? no, once True it stays True or exits).
+   - If any `is_zero=None`, it goes to else branch, sets seen_zero=None if possible.
+   - If all args have `is_zero=False`, then seen_zero stays False throughout. seen_infinite may become True, False, or None depending on is_infinite values, but final logic: seen_zero is False → return False regardless of seen_infinite? Check: `if seen_zero is False: return False` — yes, first check.
+
+So the output false just requires all args have `is_zero=False`.
+
+We need an instance of Mul with args that have is_zero=False.
+
+A simple test: `Mul(1, 2)` — both are nonzero → is_zero False → output False.  
+But the question: predict the input structure. The input `self` would be an instance of Mul with some args (maybe actual objects or just they provide representation?). The structure wants `"self": XXX`. Probably we give a symbolic representation? But JSON format can’t hold actual Mul object — maybe they expect something like `"Mul(1, 2)"` as a string? Or maybe they expect the args listed? Wait the structure says `"self": XXX` directly, not `self.args`. That's tricky — how to represent an object in JSON? Possibly the label "self" is the Mul instance, which we can’t put in JSON, unless they mean “self” as a dict of its args? But in the example, they put `_tmppath_factory` object properties as dict. So maybe here we can put the args? But `self` should contain the object state? Possibly they expect to put the Mul with args= (1,2)? But we can't literally put the object, so maybe they expect `"self": {"args": [1, 2]}`? But they said "maintain the structure".
+
+Actually reading: "The input structure is defined between [STRUCTURE]". For functions like methods, `self` is a placeholder we fill with what represents the object. Since it's JSON, maybe we need to use some representation like `{"args": [1, 2]}`. But the structure shows `"self": XXX`, with XXX as the placeholder — we can put a JSON object with keys representing object's attributes. The simplest way is maybe put `"self": {"args": [1, 2]}` assuming Mul with args=(1,2). But the example had self as a dict of the factory object's attrs (`_given_basetemp`, etc.). So here the Mul object’s relevant attribute is `args` (tuple of args). Could be `"self": {"args": [1, 2]}`.
+
+We want output false. Mul(1, 2).is_zero → False. So input:
+
+```
+{
+  "self": {"args": [1, 2]},
+  "args": {},
+  "kwargs": {}
+}
+```
+
+But check: `1` and `2` as integers have is_zero=False. So helper returns (False, False) → _eval_is_zero returns False.
+
+That seems minimal. Could also use `Mul(x, y)` with x,y nonzero symbols? But then is_zero might be None, giving seen_zero=None → output None. So must be known nonzero. So numbers 1 and 2.
+
+Thus I'll go with above.
+
+But the structure has `"self": XXX`, so I fill XXX with `{"args": [1, 2]}`.
+
+Wait — maybe they want the args in order? Yes, tuple → list for JSON.
+
+So:
+
+[INPUT]
+```
+{
+    "self": {
+        "args": [1, 2]
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]
+
+But perhaps they want actual args as sympy objects? In JSON serialization, numbers are fine. Let's keep as integers.
+
+Final check: The prediction: A Mul with args (1, 2) calls _eval_is_zero → helper sees both is_zero=False → seen_zero=False → return False.
+
+Yes.
+
+So:
+
+[THOUGHT]
+To make `_eval_is_zero` return False, we need `seen_zero is False` from the helper. That occurs only if no argument has `is_zero` True or None — i.e., all args have `is_zero == False`. The simplest is to take Mul(1, 2), since both 1 and 2 have is_zero=False. Hence the input `self` should represent a Mul instance with args (1, 2). In JSON, we can represent self as a dict with args list [1, 2].
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "args": [1, 2]
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]

@@ -1,0 +1,60 @@
+[THOUGHT]
+The function `transform(X)` in `OneHotEncoder` calls:
+`_transform_selected(X, self._transform, self.dtype, self.categorical_features, copy=True)`
+
+With all features being categorical (or `categorical_features` being effectively all features), this executes `self._transform(X)`.
+
+Let's trace `_transform(X)`:
+1. `X = check_array(X, dtype=np.int)`:
+   `X` has shape `(1, 3)` with values `[[1, 1, 1]]`.
+2. `indices = self.feature_indices_`:
+   `indices = np.array([0, 4, 7, 9])`.
+   `n_features = 3`, which matches `indices.shape[0] - 1 = 3`.
+3. `mask = (X < self.n_values_).ravel()`:
+   `self.n_values_ = np.array([4, 3, 2])`.
+   `X < self.n_values_` gives `[1 < 4, 1 < 3, 1 < 2] = [True, True, True]`.
+   `mask = [True, True, True]`.
+4. `column_indices = (X + indices[:-1]).ravel()[mask]`:
+   `indices[:-1] = [0, 4, 7]`.
+   `X + indices[:-1] = [[1, 5, 8]]`.
+   `column_indices = [1, 5, 8]`.
+5. `row_indices = np.repeat(np.arange(n_samples, dtype=np.int32), n_features)[mask]`:
+   `row_indices = [0, 0, 0]`.
+6. `data = np.ones(np.sum(mask))`:
+   `data = [1.0, 1.0, 1.0]`.
+7. `out = sparse.coo_matrix((data, (row_indices, column_indices)), shape=(n_samples, indices[-1]), dtype=self.dtype).tocsr()`:
+   `shape = (1, 9)`.
+   Non-zero values in row 0 are at columns 1, 5, 8.
+8. `if isinstance(self.n_values, six.string_types) and self.n_values == 'auto':`:
+   `self.n_values == 'auto'` is True.
+   `out = out[:, self.active_features_]`:
+   `self.active_features_ = np.array([0, 3, 5, 6, 8])`.
+   In row 0, the values at these indices are:
+   - col 0: 0.0
+   - col 3: 0.0
+   - col 5: 1.0
+   - col 6: 0.0
+   - col 8: 1.0
+   So the resulting CSR matrix has shape `(1, 5)` with nonzeros at column indices `[2, 4]` and values `[1.0, 1.0]`.
+9. `return out if self.sparse else out.toarray()`:
+   Since `self.sparse` is True, it returns the CSR matrix.
+
+For the returned `csr_matrix`:
+- `_shape`: `[1, 5]`
+- `data`: `"[1. 1.]"`
+- `indices`: `"[2 4]"`
+- `indptr`: `"[0 2]"`
+[/THOUGHT]
+[OUTPUT]
+```
+{
+    "_shape": [
+        1,
+        5
+    ],
+    "indices": "[2 4]",
+    "indptr": "[0 2]",
+    "data": "[1. 1.]"
+}
+```
+[/OUTPUT]

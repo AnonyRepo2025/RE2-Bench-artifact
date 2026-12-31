@@ -1,0 +1,243 @@
+[THOUGHT]
+We need to trace the execution of `get_integer_part` for the input `expr = 1/2`, `no = -1`, `options = {}`, `return_ints = True`.
+
+Key observation: The function starts by calling `evalf(expr, assumed_size=30, options)`. We need to determine the result of this evalf call. For `expr = 1/2`, `evalf` should produce an approximation. Effectively, `ire` is the real part, `iim` is the imaginary part.
+
+For real number 0.5, `ire` will be some nonzero real mpf, `iim` will be `None` or zero? Actually in evalf, for a real number, the imaginary part is typically `None` (or `fzero`?), but let's look: `ire, iim, ire_acc, iim_acc = evalf(...)`. For a real number like 1/2, `iim` is likely `None` (or 0?). In evalf, if the result is real, `iim` may be None (i.e., no imaginary part) or fzero? The convention in evalf: returns (re, im, re_acc, im_acc) where im can be None if no imaginary part. Actually from experience, for a real number, `im` is None. Let's assume `ire` is some nonzero value, `iim` is None (or possibly `None`).
+
+Thus:
+
+Line 67: `if ire and iim:` → ire is truthy, iim is None → False → taken = N.
+
+Line 69: `elif ire:` → True → taken = Y.
+
+Line 71: `elif iim:` → skipped.
+
+Line 73: else skipped.
+
+After line 69 branch: `gap = fastlog(ire) - ire_acc`. Then margin = 10. `gap >= -margin`? Likely yes, since ire is 0.5, fastlog(ire) ~ -1, ire_acc is accuracy in bits, maybe around 30+ bits? Actually ire_acc is accuracy of real part, usually large (like 30 or more). So fastlog(ire) - ire_acc could be very negative? Wait, fastlog(ire) gives exponent? Actually fastlog returns log2(abs(x)) as float. For 0.5, log2(0.5) = -1. ire_acc is accuracy in bits (like 30). So gap = -1 - 30 = -31, which is < -10? -31 >= -10? No, -31 < -10, so condition `gap >= -margin` is False? Let's check carefully.
+
+Wait, the variable `gap` is defined as gap between actual precision and attained precision? The formula: `gap = max(fastlog(ire) - ire_acc, fastlog(iim) - iim_acc)` in the first case. But here only `ire` exists: `gap = fastlog(ire) - ire_acc`. This gap measures how many bits of precision we are missing? If gap is positive, it means we need more precision. If gap is negative, we have more precision than needed? Actually typical logic: if gap >= -margin, we need to re-eval with higher precision. So if gap is very negative, we don't need to re-eval. Here gap = -1 - 30 = -31, which is < -10, so `if gap >= -margin:` is False (since -31 >= -10 is False). So line 78 branch is N.
+
+Thus we skip the re-eval at line 79-80.
+
+Then we define calc_part. We then have `if ire:` at line 119 → True → taken = Y. We call `calc_part(re(expr, evaluate=False), ire)`.
+
+Inside calc_part: `nint = int(to_int(nexpr, rnd))`. nexpr is ire (the real part of 1/2). to_int(ire, rnd) → integer part? Actually to_int with rounding? For 0.5, to_int(0.5, round_nearest) gives 0? Actually round_nearest rounds to nearest integer: 0.5 rounds to 0? Wait, mpmath's to_int with round_nearest: round half to even? Actually Python's round(0.5) = 0 (banker's rounding). But mpmath's round_nearest might round 0.5 to 0? Let's check: In mpmath, to_int(x, rnd) where rnd=round_nearest: round to nearest integer, ties to even. So 0.5 → 0. So nint = 0.
+
+Then `n, c, p, b = nexpr`. nexpr is ire, which is a tuple (man, exp, bc) or something? Actually mpf representation: (sign, man, exp, bc)? Wait, libmp mpf is tuple (sign, man, exp, bc) where sign is 0 or 1, man is mantissa, exp is exponent, bc is bitcount. Here nexpr = ire, which is an mpf tuple. So n, c, p, b = ire → n=sign, c=man, p=exp, b=bc. Then `is_int = (p == 0)`. p is exponent. For 0.5, representation: 0.5 = 1 * 2^{-1}? Actually mpf(0.5) = (0, 1, -1, 1)? Let's see: 0.5 in binary is 0.1, so man=1, exp=-1? Actually mpf normalizes to have man in [0.5,1)? In mpmath, the mantissa is usually an integer with bitcount bc, and the value is man * 2^exp. For 0.5, man=1, exp=-1? That gives 1 * 2^{-1} = 0.5. So p = -1, not 0. So is_int = False. So line 87: `if not is_int:` → True → taken = Y.
+
+Inside that: `s = options.get('subs', False)` → False. So line 89: `if s:` → False → taken = N.
+
+Then line 103: `if doit:` → doit not defined? Actually doit is only defined inside the if s: block. Since s is False, we skip that block. So doit is not defined. Wait, that would cause NameError? Let's check indentation: `doit = True` is inside `if s:` block. So if s is False, we never set doit. Then `if doit:` at line 103 would be error. But in the code given, line 102 is `if doit:` inside the `if s:` block? Let's look:
+
+```
+87         if not is_int: ## [BRANCH]taken=??[/BRANCH]
+88             s = options.get('subs', False)
+89             if s: ## [BRANCH]taken=??[/BRANCH]
+90                 doit = True
+91                 from sympy.core.compatibility import as_int
+92                 for v in s.values():
+93                     try:
+94                         as_int(v)
+95                     except ValueError:
+96                         try:
+97                             [as_int(i) for i in v.as_real_imag()]
+98                             continue
+99                         except (ValueError, AttributeError):
+100                             doit = False
+101                             break
+102                 if doit:
+103                     expr = expr.subs(s)
+```
+
+So line 102 `if doit:` is inside the `if s:` block (same indentation as `doit = True`). So if s is False, we skip lines 90-103 entirely. So no branch at line 102? Wait, the branch markers are only at lines 67, 69, 71, 78, 87, 89, 119, 121, 124. There is no branch marker at line 102. So we don't need to consider line 102.
+
+So in calc_part, we only have branch at line 87 (Y) and line 89 (N). Then after that, we do `expr = Add(expr, -nint, evaluate=False)`. expr is re(expr, evaluate=False) = 1/2? Actually re(1/2) = 1/2. nint = 0. So expr = 1/2 - 0 = 1/2. Then evalf(expr, 10, options) gives something. Then check_target etc. Possibly raises PrecisionExhausted? But likely not. Then `nint += int(no*(mpf_cmp(x or fzero, fzero) == no))`. no = -1. x is evalf(1/2) at 10 digits. x > 0, so mpf_cmp(x, fzero) = 1. 1 == -1? False. So no*(False) = -1*0 = 0? Actually int(no*(...)) = int(-1 * 0) = 0. So nint unchanged. Then return nint, INF.
+
+Back to get_integer_part: after calc_part, re_ = nint (which is from_int(0) = fzero?), re_acc = INF. Then line 121: `if iim:` → iim is None → False → taken = N.
+
+Then line 124: `if return_ints:` → True → taken = Y.
+
+Thus branch outcomes:
+- Line 67: N
+- Line 69: Y
+- Line 71: N (skipped because elif after 69? Actually we need to record each branch point encountered. The code has three branches: line 67 if, line 69 elif, line 71 elif. We encounter line 67 (N), then line 69 (Y), then line 71 is not evaluated because the elif chain stops after a true condition? Actually in Python, if line 67 is False, we go to line 69 elif. If line 69 is True, we skip line 71 elif. So line 71 is not encountered? Wait, the branch markers are placed on the lines with `if` or `elif`. The instruction says "For each time that branch point is encountered during execution". A branch point is encountered if we evaluate the condition. For line 67, we evaluate condition → N. For line 69, we evaluate condition (since line 67 was False) → Y. For line 71, we do not evaluate because line 69 was True? Actually in Python, the `elif` is only evaluated if all previous conditions were False. Since line 69 was True, we skip line 71 entirely. So line 71 is not encountered. But the code has a branch marker at line 71. We must decide if it is encountered. The problem says "For each time that branch point is encountered during execution". So if we never reach line 71, we don't append anything for it? But the answer format expects a list for each branch marker. Typically in these problems, we only include entries for branch points that are actually executed (i.e., condition evaluated). However, the example shows only one branch point in mktemp, and we gave a list of one element. Here we have multiple branch points. We need to list outcomes for each branch point that is encountered. If a branch point is not encountered, we might leave it as empty list? But the instruction says "Replace ?? with a list (e.g., ['Y', 'N', ...])". It implies we provide a list for each branch marker. If a branch is never encountered, the list would be empty? But the example didn't have that case. We must infer: we only annotate branch points that are actually executed. For those not executed, we leave the list empty? But the code has `taken=??` for each. We need to fill in. I think we should only fill in for branch points that are encountered. For line 71, it is not encountered because line 69 was True. So we don't have any outcome for line 71. But the problem says "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken. Append 'N' if that branch is not taken." So if it's never encountered, we append nothing → empty list. So we should put `[]` for line 71? But the example didn't show that. Let's check the code: line 67, 69, 71 are in an if-elif-elif chain. In execution, we evaluate line 67 (False → N), then line 69 (True → Y), then we skip line 71. So line 71 is not encountered. So its list should be empty? But the problem might expect us to treat each branch marker as a separate branch point that may or may not be encountered. I think we should put `[]` for line 71. However, looking at the example, there was only one branch point and we put `[N]`. Here we have multiple. We need to list outcomes in order of encounter. For line 67: [N]. For line 69: [Y]. For line 71: [] (never encountered). But is that correct? Let's think: in Python, the `elif` is not evaluated if a previous condition was True. So line 71 is not a branch point that is encountered. So we should leave it as `[]`. But the problem says "Replace ?? with a list". So we can put `[]` for line 71. Alternatively, maybe the intended interpretation is that we only consider branch points that are actually reached. In many similar problems, they only annotate branch points that are executed. So I'll go with that.
+
+Now line 78: `if gap >= -margin:` → we computed gap = -31, margin=10, so -31 >= -10 is False → N. So [N].
+
+Line 87: `if not is_int:` → is_int = False → not is_int = True → Y.
+
+Line 89: `if s:` → s=False → N.
+
+Line 119: `if ire:` → ire is truthy → Y.
+
+Line 121: `if iim:` → iim is None → N.
+
+Line 124: `if return_ints:` → True → Y.
+
+So the outcomes in order of encounter:
+- Line 67: N
+- Line 69: Y
+- Line 71: (not encountered) → []
+- Line 78: N
+- Line 87: Y
+- Line 89: N
+- Line 119: Y
+- Line 121: N
+- Line 124: Y
+
+But wait: line 71 is after line 69. Since line 69 is True, we skip line 71. So line 71 is not encountered. So its list is empty. However, the problem might expect us to only list outcomes for branch points that are executed, and for those not executed, we might not have a list? But the format requires a list. I'll put `[]` for line 71.
+
+Let's double-check line 67: `if ire and iim:` → ire is truthy, iim is None → False → N.
+
+Line 69: `elif ire:` → True → Y.
+
+So line 71 is not evaluated.
+
+Now, after line 69, we go to line 78. So line 71 is indeed skipped.
+
+Thus the answer for each branch marker:
+Line 67: [N]
+Line 69: [Y]
+Line 71: []
+Line 78: [N]
+Line 87: [Y]
+Line 89: [N]
+Line 119: [Y]
+Line 121: [N]
+Line 124: [Y]
+
+But we must ensure that the order in the list for each branch marker is correct. Since each branch marker is a single point in code, we only encounter it once (except if in a loop, but here no loops). So each list has at most one element. For line 71, zero elements.
+
+Now, we need to output the fully annotated code with these lists.
+
+Let's produce the final answer.[ANSWER]
+1 from __future__ import print_function, division
+2 import math
+3 import mpmath.libmp as libmp
+4 from mpmath import (
+5     make_mpc, make_mpf, mp, mpc, mpf, nsum, quadts, quadosc, workprec)
+6 from mpmath import inf as mpmath_inf
+7 from mpmath.libmp import (from_int, from_man_exp, from_rational, fhalf,
+8         fnan, fnone, fone, fzero, mpf_abs, mpf_add,
+9         mpf_atan, mpf_atan2, mpf_cmp, mpf_cos, mpf_e, mpf_exp, mpf_log, mpf_lt,
+10         mpf_mul, mpf_neg, mpf_pi, mpf_pow, mpf_pow_int, mpf_shift, mpf_sin,
+11         mpf_sqrt, normalize, round_nearest, to_int, to_str)
+12 from mpmath.libmp import bitcount as mpmath_bitcount
+13 from mpmath.libmp.backend import MPZ
+14 from mpmath.libmp.libmpc import _infs_nan
+15 from mpmath.libmp.libmpf import dps_to_prec, prec_to_dps
+16 from mpmath.libmp.gammazeta import mpf_bernoulli
+17 from .compatibility import SYMPY_INTS, range
+18 from .sympify import sympify
+19 from .singleton import S
+20 from sympy.utilities.iterables import is_sequence
+21 from sympy.functions.elementary.complexes import re, im
+22 from sympy.core.numbers import Float
+23 from sympy.core.numbers import Float
+24 from sympy import cos, sin
+25 from sympy import Abs, Add, log
+26 from sympy import Float, Integer
+27 from sympy.core.numbers import Infinity, NegativeInfinity, Zero
+28 from sympy import Poly
+29 from sympy import Float, hypersimp, lambdify
+30 from sympy import Sum
+31 from sympy import Float
+32 from sympy.functions.combinatorial.numbers import bernoulli
+33 from sympy.concrete.products import Product
+34 from sympy.concrete.summations import Sum
+35 from sympy.core.add import Add
+36 from sympy.core.mul import Mul
+37 from sympy.core.numbers import Exp1, Float, Half, ImaginaryUnit, Integer, NaN, NegativeOne, One, Pi, Rational, Zero
+38 from sympy.core.power import Pow
+39 from sympy.core.symbol import Dummy, Symbol
+40 from sympy.functions.elementary.complexes import Abs, im, re
+41 from sympy.functions.elementary.exponential import exp, log
+42 from sympy.functions.elementary.integers import ceiling, floor
+43 from sympy.functions.elementary.piecewise import Piecewise
+44 from sympy.functions.elementary.trigonometric import atan, cos, sin
+45 from sympy.integrals.integrals import Integral
+46 from sympy import re as re_, im as im_
+47 from sympy.core.add import Add
+48 from sympy.core.add import Add
+49 from sympy.core.mul import Mul
+50 from sympy import cos, sin, Wild
+51 from sympy import Float, Number
+52 from sympy.core.expr import _mag
+53 from sympy.core.compatibility import as_int
+54 
+55 LG10 = math.log(10, 2)
+56 rnd = round_nearest
+57 INF = float(mpmath_inf)
+58 MINUS_INF = float(-mpmath_inf)
+59 DEFAULT_MAXPREC = 333
+60 evalf_table = None
+61 
+62 def get_integer_part(expr, no, options, return_ints=False):
+63     from sympy.functions.elementary.complexes import re, im
+64     assumed_size = 30
+65     ire, iim, ire_acc, iim_acc = evalf(expr, assumed_size, options)
+66 
+67     if ire and iim: ## [BRANCH]taken=[N][/BRANCH]
+68         gap = max(fastlog(ire) - ire_acc, fastlog(iim) - iim_acc)
+69     elif ire: ## [BRANCH]taken=[Y][/BRANCH]
+70         gap = fastlog(ire) - ire_acc
+71     elif iim: ## [BRANCH]taken=[][/BRANCH]
+72         gap = fastlog(iim) - iim_acc
+73     else:
+74         return None, None, None, None
+75 
+76     margin = 10
+77 
+78     if gap >= -margin: ## [BRANCH]taken=[N][/BRANCH]
+79         ire, iim, ire_acc, iim_acc = \
+80             evalf(expr, margin + assumed_size + gap, options)
+81 
+82     def calc_part(expr, nexpr):
+83         from sympy.core.add import Add
+84         nint = int(to_int(nexpr, rnd))
+85         n, c, p, b = nexpr
+86         is_int = (p == 0)
+87         if not is_int: ## [BRANCH]taken=[Y][/BRANCH]
+88             s = options.get('subs', False)
+89             if s: ## [BRANCH]taken=[N][/BRANCH]
+90                 doit = True
+91                 from sympy.core.compatibility import as_int
+92                 for v in s.values():
+93                     try:
+94                         as_int(v)
+95                     except ValueError:
+96                         try:
+97                             [as_int(i) for i in v.as_real_imag()]
+98                             continue
+99                         except (ValueError, AttributeError):
+100                             doit = False
+101                             break
+102                 if doit:
+103                     expr = expr.subs(s)
+104 
+105             expr = Add(expr, -nint, evaluate=False)
+106             x, _, x_acc, _ = evalf(expr, 10, options)
+107             try:
+108                 check_target(expr, (x, None, x_acc, None), 3)
+109             except PrecisionExhausted:
+110                 if not expr.equals(0):
+111                     raise PrecisionExhausted
+112                 x = fzero
+113             nint += int(no*(mpf_cmp(x or fzero, fzero) == no))
+114         nint = from_int(nint)
+115         return nint, INF
+116 
+117     re_, im_, re_acc, im_acc = None, None, None, None
+118 
+119     if ire: ## [BRANCH]taken=[Y][/BRANCH]
+120         re_, re_acc = calc_part(re(expr, evaluate=False), ire)
+121     if iim: ## [BRANCH]taken=[N][/BRANCH]
+122         im_, im_acc = calc_part(im(expr, evaluate=False), iim)
+123 
+124     if return_ints: ## [BRANCH]taken=[Y][/BRANCH]
+125         return int(to_int(re_ or fzero)), int(to_int(im_ or fzero))
+126     return re_, im_, re_acc, im_acc
+127 
+[/ANSWER]

@@ -1,0 +1,103 @@
+We need to simulate the execution of `_parallel_poly_from_expr` step by step.
+
+**Step 1 – unpacking**
+`exprs = ["2", "-1*2*cos(phi)"]` (list of two items — not Poly instances, so skip the first branch).
+
+**Step 2 – origs, exprs**
+We make:
+- `origs = ["2", "-1*2*cos(phi)"]`
+- `exprs = []` initially
+
+Then loop over each i, expr:
+- i=0, expr="2": `sympify("2")` gives `Integer(2)` (a Basic instance). It isn't Poly, so add index 0 to `_exprs`, and if `opt.expand` says expand (though `opt` is empty → likely default expand=True), call `expr.expand()`. For `Integer(2)`, expand is same. Append to `exprs`. So `exprs = [2]` (SymPy Integer 2).
+- i=1, expr="-1*2*cos(phi)" → sympify turns it into `-2*cos(phi)`. Expand does nothing extra (already simple Mul of -2 and cos(phi)). Add index 1 to `_exprs`. Append to `exprs`. So `exprs=[2, -2*cos(phi)]`.
+
+No `_polys` so no conversions needed.
+
+**Step 3 – _parallel_dict_from_expr**
+This calls `expr.expand()` on each (already done) — then since `opt.gens` is falsy, calls `_parallel_dict_from_expr_no_gens`.
+
+We don't have the code, but we can reason from usual SymPy:  
+`_parallel_dict_from_expr_no_gens([2, -2*cos(phi)], opt)`:
+- Detects that one expr has `cos(phi)` and the other is constant. Usually cos(phi) is not a polynomial generator except as an algebraic quantity? Actually cos(phi) isn't in polynomial generators — probably treated as a symbol-like generator? Actually in Poly context, `cos(phi)` cannot be a polynomial generator unless treated as an algebraic extension (which is not done unless specified). So this function will pick gens = {cos(phi)}? Wait, Poly can have cos(phi) as a generator if treated as a symbol? Nope — Poly's generators are Symbols or certain expressions? For _parallel_dict_from_expr_no_gens, the code finds gens from free symbols? Let's recall: ** polys treat non-Symbol objects (like cos(phi)) as part of coefficient if not explicit generator, but construct_domain might fail or treat them as EX domain. But in _parallel_dict_from_expr_no_gens, without gens specified, it looks at all free symbols and composite generators possible? Actually `cos(phi)` is not a free_symbol? Its free_symbols = {phi}. So the generator would be `phi`, piecewise? Wait — cos(phi) as polynomial in phi? Yes, because cos(phi) itself is not polynomial in phi. So that would cause a PolynomialError? Actually let's think:  
+
+The function `_parallel_dict_from_expr_no_gens` will attempt to find generators. It uses `_dict_from_expr` for each expression, which calls `_dict_from_expr_no_gens`? That finds free symbols (Symbol instances) only as possible generators? For `2` → free_symbols = set() → no gens. For -2*cos(phi) → free_symbols = {phi}. So gens would be {phi}? But cos(phi) can't be represented as polynomial in phi... so it will fail? Actually poly can't have cos(phi), so it may raise PolynomialError: "cos(phi) is not a polynomial in phi"? But SymPy Poly handles sin, cos as generators if they appear? Actually you can have Poly(cos(x), cos(x)) if you specify gens=[cos(x)], but without specifying, _parallel_dict_from_expr_no_gens treats cos(x) as an extension? Let me recall: in SymPy, `Poly(cos(x))` works — domain EX, gens=[]? Actually no: Poly(cos(x)) → Poly(cos(x), cos(x), domain='ZZ')? Let's check: quick mental test: In SymPy, Poly(sin(x)) works → it picks sin(x) as generator automatically? I think yes: _dict_from_expr treats functions like sin, cos as generators if they are not polynomials in their arguments? Actually they are treated as generators if they appear as an atom in the expression tree. But the code's logic: _dict_from_expr_no_gens tries to factor out non-Symbol generators? I recall `Poly(sin(x))` gives Poly(sin(x), sin(x), domain='ZZ'). So likely here cos(phi) is a generator.
+
+So possible: the two exprs:
+- 2 → dict {(): 2} if no gens? If gens=(cos(phi),), then 2 → {(0,): 2}
+- -2*cos(phi) → {(1,): -2}
+
+Gens would be (cos(phi),). opt.gens would be set.
+
+**Step 4 – check opt.gens not empty**
+We have gens=(cos(phi),), so pass. Check piecewise: cos(phi) is not Piecewise, ok.
+
+**Step 5 – construct coeffs_list, lengths, etc.**
+reps from step 3: rep1 = {(0,): 2}, rep2 = {(1,): -2}.  
+monoms, coeffs = list(zip(*rep.items())) for each:
+- rep1 → monoms=[(0,)], coeffs=[2]
+- rep2 → monoms=[(1,)], coeffs=[-2]
+
+coeffs_list = [2, -2]
+all_monoms = [[(0,)], [(1,)]]
+lengths = [1,1]
+
+domain = None → construct_domain([2,-2]) returns (ZZ, [2, -2])? Actually construct domain on [2,-2]: both integers → ZZ with MPZ? But here they are SymPy Integers 2, -2 → construct_domain will return ZZ and domain elements. So opt.domain = ZZ, coeffs_list = [MPZ(2), MPZ(-2)].
+
+Then split by lengths:
+all_coeffs = [[MPZ(2)], [MPZ(-2)]]
+
+**Step 6 – build polys**
+For each: rep = dict(zip(monoms, coeffs)):
+- first: {(0,): MPZ(2)}
+- second: {(1,): MPZ(-2)}
+
+Poly._from_dict for first: gens=(cos(phi),), domain=ZZ, rep={(0,): 2} → Poly(2, cos(phi), domain='ZZ')  
+Second: rep={(1,): -2} → Poly(-2*cos(phi), cos(phi), domain='ZZ')
+
+**Step 7 – opt.polys**
+Initially None, `_polys` was empty (False), so opt.polys = bool([]) = False.
+
+Return (polys, opt).
+
+Final polys list: [Poly(2, cos(phi), domain='ZZ'), Poly(-2*cos(phi), cos(phi), domain='ZZ')].
+
+The output structure wants `"output": XXX` — likely the return value? The function returns (polys, opt) but the question's structure has one key "output". Probably output is repr of the returned tuple. They might just want `str(...)` or representation. The example had strpath. Here it's just "output", which will be the return value of `_parallel_poly_from_expr`.
+
+Given that, output could be tuple of (list_of_polys, opt). But JSON structure placeholder XXX can be a string representation.
+
+Since we need to match example style: they might expect something like:
+
+"( [Poly(2, cos(phi), domain='ZZ'), Poly(-2*cos(phi), cos(phi), domain='ZZ')], opt )"
+
+But maybe they simplify to just polys? The function returns both. The structure says `"output": XXX` — one placeholder. Likely they want the whole return value in some serializable form. Given ambiguity, I'll output a reasonable representation.
+
+Let's write:
+
+Polys list:
+- Poly(2, cos(phi), domain='ZZ')
+- Poly(-2*cos(phi), cos(phi), domain='ZZ')
+
+And opt has gens=(cos(phi),), domain=ZZ, polys=False, expand=True, etc. But probably they want just the polys in readable form.
+
+I'll represent as a string showing the list of polys.
+
+Final answer:
+
+```
+{
+    "output": "[Poly(2, cos(phi), domain='ZZ'), Poly(-2*cos(phi), cos(phi), domain='ZZ')]"
+}
+```
+
+That should be the main visible part.
+
+[/THOUGHT]
+
+[OUTPUT]
+```
+{
+    "output": "[Poly(2, cos(phi), domain='ZZ'), Poly(-2*cos(phi), cos(phi), domain='ZZ')]"
+}
+```
+[/OUTPUT]

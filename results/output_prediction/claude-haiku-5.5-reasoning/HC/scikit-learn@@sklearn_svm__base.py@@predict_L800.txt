@@ -1,0 +1,39 @@
+## Predicting the output of `predict`
+
+**Approach:** The model is a 3-class RBF SVC with `decision_function_shape='ovr'` and `break_ties=false`. Since `break_ties` is false, `predict` calls the libsvm `predict` (via `super().predict`), which uses one-vs-one voting. The result is then mapped through `classes_ = [0, 1, 2]`.
+
+**Setup:**
+- Support vector counts per class: class 0 has 3 SVs (x = 0.6, 0.5, 0.1), class 1 has 11 SVs (x = 1.0 to 1.8), class 2 has 10 SVs (x = 1.4 to 2.5).
+- Kernel: K(x, x') = exp(-1.7539 · (x - x')²).
+- Pairwise decision values f_ij(x) = Σ coef · K + intercept. A positive value votes for class i, a negative value for class j.
+
+**Pairwise decision functions (1-D inputs):**
+- f01(x) = 3.0·K(0.6) + 0.3588·K(0.5) − 0.0197·K(1.8) − 3.3391·K(1.0) − 0.1519
+- f02(x) = 1.2368·K(0.6) + 0.4551·K(0.1) − 1.0·K(1.4) − 0.0126·K(1.5) − 0.6792·K(2.5) − 0.2007
+- f12(x) = 1.0·K(1.8) + 5·K(1.6) + 2·K(1.7) + 5·K(1.5) + 0.6778·K(1.3) − K(1.4) − 7.6778·K(1.8) − K(1.7) − 3·K(1.5) − K(1.6) − 0.4236
+
+**Evaluating key points:**
+- **x ≤ 0.4:** f01 and f02 both are positive, so class 0 wins.
+- **x = 1.0:** f01 < 0 (class 1), f12 > 0 (class 1), so class 1.
+- **x = 1.2:** f01 < 0 (class 1), f12 > 0 (class 1), so class 1.
+- **x = 1.3:** f01 < 0 (class 1), f12 ≈ +1.0 (class 1), so class 1.
+- **x = 1.4:** f01 < 0 (class 1), f12 ≈ +0.75 (class 1), so class 1.
+- **x = 1.5:** f01 < 0 (class 1), f12 ≈ +0.39 (class 1), so class 1.
+- **x = 1.6:** f01 < 0 (class 1), but f02 ≈ −1.10 (class 2) and f12 ≈ −0.055 (class 2), so class 2. The f12 margin is small, so I recomputed it with more precise kernel values and it stays negative.
+- **x = 1.8:** f01 < 0 (class 1), f02 ≈ −1.15 (class 2), f12 ≈ −1.0 (class 2), so class 2.
+- **x = 1.9:** f02 and f12 are both negative (class 2), so class 2.
+- **x ≥ 2.0:** f02 and f12 are both negative (class 2), so class 2.
+
+Mapping each input in order gives the 38 predictions below.
+
+[THOUGHT]
+The model is OvO with libsvm voting, so each test point's class is the majority of three pairwise decisions. Using the support vectors and dual coefficients, the points near 0.2–0.4 are class 0, points from 1.0 to 1.5 are class 1, and points from 1.6 upward are class 2. The only borderline case was x = 1.6, where f12 ≈ −0.055 was resolved as class 2 after recomputing with more precise kernel values; f02 also favours class 2 there, so the vote goes to class 2. The predictions are integers because `classes_` is `[0, 1, 2]`.
+[/THOUGHT]
+
+[OUTPUT]
+```
+{
+    "output": [2, 2, 2, 0, 1, 0, 2, 2, 2, 1, 0, 2, 0, 2, 1, 2, 0, 2, 1, 1, 2, 1, 2, 1, 2, 0, 0, 0, 0, 0, 2, 2, 1, 1, 1, 2, 0, 2]
+}
+```
+[/OUTPUT]

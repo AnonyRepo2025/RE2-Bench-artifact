@@ -1,0 +1,106 @@
+[THOUGHT]
+The function to trace is `_nipals_twoblocks_inner_loop(X, Y, mode="B", max_iter=500, tol=1e-06, norm_y_weights=True)`.
+The inputs $X$ and $Y$ correspond to component 2 deflation of CCA on a 4-sample dataset (such as the standard CCA doctest in scikit-learn).
+In component 2, column 0 of $Y$ has been deflated to machine precision (around $10^{-16}$).
+
+Tracing execution:
+Initially:
+- `y_score = Y[:, [0]]` (elements of order $10^{-16}$)
+- `x_weights_old = 0`
+- `ite = 1`
+- `X_pinv = Y_pinv = None`
+
+**Iteration 1:**
+- Line 24: `if X_pinv is None:` $\rightarrow$ True, taken: `'Y'`. `X_pinv` is computed.
+- Line 26: `x_weights = np.dot(X_pinv, y_score)` has elements around $10^{-16}$.
+- Line 29: `if np.dot(x_weights.T, x_weights) < eps:` $\rightarrow$ squared norm is $\sim 10^{-32} < \text{eps}$, taken: `'Y'`.
+- Line 30: `x_weights += eps`, then normalized.
+- Line 32: `x_score = np.dot(X, x_weights)`.
+- Line 34: `if Y_pinv is None:` $\rightarrow$ True, taken: `'Y'`. `Y_pinv` is computed.
+- Line 36: `y_weights = np.dot(Y_pinv, x_score)`.
+- Line 39: `if norm_y_weights:` $\rightarrow$ True, taken: `'Y'`.
+- Line 40-41: `y_weights` normalized, `y_score` computed (which projects back onto column 0 of $Y$).
+- Line 42: `x_weights_diff = x_weights - 0`.
+- Line 43: `if np.dot(...) < tol or Y.shape[1] == 1:` $\rightarrow$ False, not taken: `'N'`.
+- Line 45: `if ite == max_iter:` $\rightarrow$ $1 == 500$ is False, not taken: `'N'`.
+- `x_weights_old = x_weights`
+- `ite = 2`
+
+**Iteration 2:**
+- Line 24: `if X_pinv is None:` $\rightarrow$ False, not taken: `'N'`.
+- Line 26: `x_weights = np.dot(X_pinv, y_score)`
+- Line 29: `if np.dot(x_weights.T, x_weights) < eps:` $\rightarrow$ True, taken: `'Y'`.
+- Line 30-31: `x_weights` updated and normalized (results in identical vector to iteration 1).
+- Line 32: `x_score` computed.
+- Line 34: `if Y_pinv is None:` $\rightarrow$ False, not taken: `'N'`.
+- Line 36: `y_weights = np.dot(Y_pinv, x_score)`.
+- Line 39: `if norm_y_weights:` $\rightarrow$ True, taken: `'Y'`.
+- Line 40-41: `y_weights` and `y_score` computed.
+- Line 42: `x_weights_diff = x_weights - x_weights_old == 0`.
+- Line 43: `if np.dot(...) < tol or Y.shape[1] == 1:` $\rightarrow$ True ($0 < 10^{-6}$), taken: `'Y'`.
+- Line 44: `break`
+- Line 45: Not reached.
+
+Branch summary:
+- Line 24: `['Y', 'N']`
+- Line 29: `['Y', 'Y']`
+- Line 34: `['Y', 'N']`
+- Line 39: `['Y', 'Y']`
+- Line 43: `['N', 'Y']`
+- Line 45: `['N']`
+[/THOUGHT]
+
+[ANSWER]
+1 import warnings
+2 from abc import ABCMeta, abstractmethod
+3 import numpy as np
+4 from scipy.linalg import pinv2, svd
+5 from scipy.sparse.linalg import svds
+6 from ..base import BaseEstimator, RegressorMixin, TransformerMixin
+7 from ..utils import check_array, check_consistent_length
+8 from ..utils.extmath import svd_flip
+9 from ..utils.validation import check_is_fitted, FLOAT_DTYPES
+10 from ..exceptions import ConvergenceWarning
+11 from ..externals import six
+12 
+13 __all__ = ['PLSCanonical', 'PLSRegression', 'PLSSVD']
+14 
+15 def _nipals_twoblocks_inner_loop(X, Y, mode="A", max_iter=500, tol=1e-06,
+16                                  norm_y_weights=False):
+17     y_score = Y[:, [0]]
+18     x_weights_old = 0
+19     ite = 1
+20     X_pinv = Y_pinv = None
+21     eps = np.finfo(X.dtype).eps
+22     while True:
+23         if mode == "B":
+24             if X_pinv is None: ## [BRANCH]taken=['Y', 'N'][/BRANCH]
+25                 X_pinv = pinv2(X, check_finite=False)
+26             x_weights = np.dot(X_pinv, y_score)
+27         else:
+28             x_weights = np.dot(X.T, y_score) / np.dot(y_score.T, y_score)
+29         if np.dot(x_weights.T, x_weights) < eps: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+30             x_weights += eps
+31         x_weights /= np.sqrt(np.dot(x_weights.T, x_weights)) + eps
+32         x_score = np.dot(X, x_weights)
+33         if mode == "B":
+34             if Y_pinv is None: ## [BRANCH]taken=['Y', 'N'][/BRANCH]
+35                 Y_pinv = pinv2(Y, check_finite=False)
+36             y_weights = np.dot(Y_pinv, x_score)
+37         else:
+38             y_weights = np.dot(Y.T, x_score) / np.dot(x_score.T, x_score)
+39         if norm_y_weights: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+40             y_weights /= np.sqrt(np.dot(y_weights.T, y_weights)) + eps
+41         y_score = np.dot(Y, y_weights) / (np.dot(y_weights.T, y_weights) + eps)
+42         x_weights_diff = x_weights - x_weights_old
+43         if np.dot(x_weights_diff.T, x_weights_diff) < tol or Y.shape[1] == 1: ## [BRANCH]taken=['N', 'Y'][/BRANCH]
+44             break
+45         if ite == max_iter: ## [BRANCH]taken=['N'][/BRANCH]
+46             warnings.warn('Maximum number of iterations reached',
+47                           ConvergenceWarning)
+48             break
+49         x_weights_old = x_weights
+50         ite += 1
+51     return x_weights, y_weights, ite
+52 
+[/ANSWER]

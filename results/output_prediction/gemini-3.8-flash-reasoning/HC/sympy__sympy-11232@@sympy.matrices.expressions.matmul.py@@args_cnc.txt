@@ -1,0 +1,228 @@
+`[A, B]` or `[A]`.
+And for each matrix `M` in `matrices`:
+What is `serialize(M)`?
+Since `M` is a `MatrixSymbol` (a SymPy object with no `__dict__`):
+`serialize(M)` is `{}`!
+And what is `coeff_c`?
+Wait! What if `coeff_c` is `set()`?
+Then `serialize(set())` is `[]`!
+Wait, but what if `coeff_c` is `{2, x}`?
+Then `serialize(coeff_c)` is `[2, {}]` (or `[{}, {}]`)!
+Wait! Does `coeff_c` contain `{}`?
+If `coeff_c` contains `{}` and `matrices` contains `[{}]`, what would the output be?!
+Could the output be `[[], [{}, {}]]`?
+WAIT!
+LOOK AT:
+`[[], [{}, {}]]` vs `[[], []]`!
+
+WAIT!
+WHY WAS `coeff_c == set([1])` IN THE CODE?
+Let's look at `MatMul.args_cnc`:
+```python
+    def args_cnc(self, **kwargs):
+        coeff, matrices = self.as_coeff_matrices()
+        coeff_c, coeff_nc = coeff.args_cnc(**kwargs)
+        if coeff_c == [1]:
+            coeff_c = []
+        elif coeff_c == set([1]):
+            coeff_c = set()
+        return (coeff_c, coeff_nc + matrices)
+```
+LOOK AT THIS:
+IF `coeff_c == set([1])`:
+`coeff_c = set()`!
+Why would the author write this?
+Because for `MatMul(A, B).args_cnc(cset=True)`:
+`coeff` is `1`.
+`coeff.args_cnc(cset=True)` returns `[set([1]), []]`.
+Then `coeff_c` is `set([1])`!
+Then `elif coeff_c == set([1]):` IS TRIGGERED!
+And `coeff_c` BECOMES `set()`!
+AND `coeff_c` IS RETURNED AS `set()`!
+
+WAIT!
+LET'S RE-CHECK THE TRACE!
+Could `MatMul(A, B).args_cnc(cset=True)` be the EXACT CALL THAT WAS TRACED?!
+WAIT!
+Let's test this hypothesis!
+Suppose the call was `MatMul(A, B).args_cnc(cset=True)`!
+Wait, why did I think earlier that `Mul.flatten` was called?
+Wait! In `MatMul(A, B)`:
+What are the args of `self`?
+Wait! What if `self` is `MatMul(A, B)`?
+Wait, DOES `A` HAVE SCALARS?
+No, `A` is `MatrixSymbol('A', n, m)`.
+Wait, why was `Mul.flatten` in the list of called functions in the prompt?
+Could `Mul.flatten` be called during `MatMul(A, B).args_cnc(cset=True)`?
+Wait! Let's check:
+Does `coeff.args_cnc(cset=True)` call `Mul.flatten`?
+Wait! In `Expr.args_cnc`:
+```python
+def args_cnc(self, cset=False, warn=True, split_1=True):
+    if self.is_Mul:
+        args = list(self.args)
+    else:
+        args = [self]
+    for i, mi in enumerate(args):
+        if not mi.is_commutative:
+            c = args[:i]
+            nc = args[i:]
+            break
+    else:
+        c = args
+        nc = []
+    if c and split_1 and (c[0].is_Number and c[0].is_negative and (c[0] is not S.NegativeOne)):
+        c[:1] = [S.NegativeOne, -c[0]]
+    if cset:
+        clen = len(c)
+        c = set(c)
+        if clen and warn and (len(c) != clen):
+            raise ValueError('repeated commutative arguments: %s' % [ci for ci in c if list(self.args).count(ci) > 1])
+    return [c, nc]
+```
+Does that call `Mul.flatten`? NO!
+Does that call `Symbol._hashable_content`? NO!
+Does that call `Mul._gather`? NO!
+So if `self` was `MatMul(A, B)`, `Mul.flatten` and `Symbol` WOULD NEVER BE CALLED!
+We already know 100% that `Mul.flatten` was called!
+
+WAIT! What if `self` was NOT `MatMul(A, B)`?
+What if `self` was `MatMul(x, A)`?
+Wait! What if `self` was `MatMul(x*y, A)`?
+Wait! What if `self` was:
+Wait, why did `Symbol._hashable_content` get called?
+Because there was a Symbol!
+What was the Symbol?
+In SymPy, if there is a Symbol and a Number, say `x` and `2`:
+Then `coeff_c` is `{2, x}`!
+Wait, what if the Symbol was NOT in `scalars`, but...
+WAIT! Could a `MatrixSymbol` be in `scalars`?!
+No, `x.is_Matrix` is True for `MatrixSymbol`.
+
+WAIT! What if `output` is:
+Wait, in Python:
+Could `output` be:
+`[[], [{}, {}]]`?
+No, if `coeff_c` is `{2, x}`, why would `output` be `[[], [{}, {}]]`?
+Wait! Look at the structure again:
+```json
+{ 
+    "output": XXX        
+}
+```
+Wait! Look at the structure:
+`"output": XXX`
+What if `XXX` is:
+`[ [], [ {}, {} ] ]`?
+Wait! Look at the test in `test_matmul.py`:
+What if the test was:
+`assert MatMul(A, B).args_cnc(cset=True) == (set(), [A, B])`?
+WAIT!
+COULD `Mul.flatten` BE CALLED BY `coeff = Mul(*scalars)` EVEN IF `scalars` IS `[]`?!
+WAIT!
+LET'S CHECK: WHAT DOES `Mul(*[])` DO IN PYTHON?!
+Let's run `Mul()` in SymPy!
+In SymPy:
+```python
+from sympy import Mul
+Mul()
+```
+WHAT DOES `Mul()` RETURN?!
+`S.One`!
+Does `Mul()` call `AssocOp.__new__`?
+Yes!
+Let's trace `AssocOp.__new__(Mul)`:
+```python
+def __new__(cls, *args, **options):
+    from sympy import Order
+    args = list(map(_sympify, args))  # args is []
+    args = [a for a in args if a is not cls.identity]  # args is []
+    if not options.pop('evaluate', global_evaluate[0]):
+        return cls._from_args(args)
+    if len(args) == 0:
+        return cls.identity  # RETURNS S.One HERE!
+```
+IT RETURNS AT `if len(args) == 0: return cls.identity`!
+IT NEVER CALLS `cls.flatten`!
+
+WAIT! Then WHERE did `Mul.flatten` come from?!
+WAIT!
+COULD `Mul.flatten` BE CALLED BY SOMETHING ELSE?!
+What else could call `Mul.flatten`?
+Wait! Look at `[PYTHON]` in the prompt!
+LOOK AT THE IMPORTS IN `[PYTHON]`:
+```python
+from __future__ import print_function, division
+from sympy import Number
+from sympy.core import Mul, Basic, sympify, Add
+from sympy.core.compatibility import range
+from sympy.functions import adjoint
+from sympy.matrices.expressions.transpose import transpose
+from sympy.strategies import rm_id, unpack, typed, flatten, exhaust, do_one, new
+from sympy.matrices.expressions.matexpr import MatrixExpr, ShapeError, Identity, ZeroMatrix
+from sympy.matrices.matrices import MatrixBase
+from sympy.assumptions.ask import ask, Q
+from sympy.assumptions.refine import handlers_dict
+from sympy.core.symbol import Dummy
+from sympy.concrete.summations import Sum
+from sympy.matrices import ImmutableMatrix
+from sympy.matrices.expressions.determinant import Determinant
+from .trace import trace
+from sympy.matrices.expressions.inverse import Inverse
+rules = (any_zeros, remove_ids, xxinv, unpack, rm_id(lambda x: x == 1), merge_explicit, factor_in_front, flatten)
+canonicalize = exhaust(typed({MatMul: do_one(*rules)}))
+handlers_dict['MatMul'] = refine_MatMul
+
+class MatMul(MatrixExpr):
+    is_MatMul = True
+
+    def as_coeff_matrices(self):
+        scalars = [x for x in self.args if not x.is_Matrix]
+        matrices = [x for x in self.args if x.is_Matrix]
+        coeff = Mul(*scalars)
+        return (coeff, matrices)
+
+    def args_cnc(self, **kwargs):
+        coeff, matrices = self.as_coeff_matrices()
+        coeff_c, coeff_nc = coeff.args_cnc(**kwargs)
+        if coeff_c == [1]:
+            coeff_c = []
+        elif coeff_c == set([1]):
+            coeff_c = set()
+        return (coeff_c, coeff_nc + matrices)
+```
+Wait! Look at `[PYTHON]`!
+In `[PYTHON]`:
+Only TWO methods are defined for `MatMul`:
+`as_coeff_matrices(self)`
+and
+`args_cnc(self, **kwargs)`!
+That's it!
+And what functions are called when `args_cnc` executes?
+1. `self.as_coeff_matrices()`
+   - `self.args` -> `Basic.args`
+   - `x.is_Matrix`
+   - `Mul(*scalars)`
+2. `coeff.args_cnc(**kwargs)` -> `Expr.args_cnc`
+3. `if coeff_c == [1]: ... elif coeff_c == set([1]): ...`
+4. `return (coeff_c, coeff_nc + matrices)`
+
+THAT IS THE ENTIRE EXECUTION OF `args_cnc`!
+Nothing else happens!
+And during this execution, `Mul.flatten` WAS called!
+Why?
+BECAUSE `Mul(*scalars)` WAS CALLED WITH AT LEAST TWO ARGUMENTS!
+There is NO OTHER WAY `Mul.flatten` could have been called!
+And `Symbol._hashable_content` was called!
+Which means `scalars` contained a `Symbol`!
+And `Integer.__mul__` was called!
+Which means `scalars` contained an `Integer`!
+
+Now:
+What were the scalars?
+In `MatMul`:
+Could the scalars be `2` and `x`?
+YES! `2` and `x`!
+Could there be any other scalars?
+Why would there be any other? In SymPy tests:
+`MatMul(2, x, A, B)` or `MatMul(2,

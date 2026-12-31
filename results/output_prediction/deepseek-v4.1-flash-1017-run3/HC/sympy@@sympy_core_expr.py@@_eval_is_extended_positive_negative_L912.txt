@@ -1,0 +1,61 @@
+We need to predict the output of `_eval_is_extended_positive_negative` for `self="-2"` (as a SymPy expression, `S(-2)` possibly), `positive=True`.
+
+Let's go step-by-step:
+
+---
+
+**Step 1 — Understanding what the function does**  
+
+From `_eval_is_extended_positive_negative`:
+
+- It's for checking if the expression is extended positive (if `positive=True`) or extended negative (if `positive=False`).
+- If `self.is_number` is True, it continues.
+- It tries `n2 = self._eval_evalf(2)` to get numerical value at low precision.
+  - If `n2` is `None`, return `None`.
+  - If `n2` has `_prec == 1`, return `None`.
+  - If `n2 is S.NaN`, return `None`.
+- Then does `f = self.evalf(2)`.
+- If `f.is_Float`, match = `(f, S.Zero)`, else match = `pure_complex(f)`.
+- If match is None → return False.
+- Unpacks `r, i = match`.
+- Checks `r.is_Number` and `i.is_Number`.
+- If `r._prec != 1` and `i._prec != 1` → return `bool(not i and (r > 0 if positive else r < 0))`.
+- Else if `r._prec == 1` and (not i or i._prec == 1) and `self._eval_is_algebraic()` and (not `self.has(Function)`) → try minimal polynomial to see if it's a symbol (meaning not algebraic), then False, except pass.
+
+---
+
+**Step 2 — Evaluating for `-2`**
+
+`self = -2` (a Number in SymPy). Check `.is_number`: Yes.
+
+`n2 = self._eval_evalf(2)`: For `S(-2)`, the `_eval_evalf` of `Number` returns Float with given precision, so n2 becomes `-2.0` with some precision. Likely `_prec` will be 2, not 1 (not sure exactly — might be 2 or higher, definitely not 1). Let's check: in evalf, for Number, evalf_table contains `_eval_evalf` for Number using `_as_mpf_val(prec)` → returns `Float._new(mpf, prec)` with `prec=2` but prec parameter in bits — actually `_eval_evalf(2)` uses binary precision `prec` here, where `prec` is in bits, so `prec=2` bits very low but result still a Float with `_prec` probably ~1 or 2 bits. Actually `_prec` for very low precision might be 1 — but let's check: For integers? Wait — `_eval_evalf` for Number just calls `_as_mpf_val(prec)` and constructs Float with that precision. Possibly `_prec` = 1 for extremely low? I recall `_prec` is the actual precision in bits. Two bits binary? This may give precise value -2.0 exactly so `_prec` can be very low (=1 bit necessary to represent -2 exactly? Actually -2 needs more than 1 bit, but can be represented exactly with few bits). The check `getattr(n2, '_prec', 1) == 1` — if `_prec` is 1, return None.  
+
+But is `_prec`=1 possible? Minimum precision 1 bit can represent only ±1? Actually 1-bit mantissa float can represent 0, ±1, and maybe others? I think mpmath and SymPy Float with 1-bit precision can represent 0 and ±1? Let's quickly reason: in binary floating point, with 1 bit of precision, you can represent exactly 0 and ±1 (and maybe denormals?) but -2 requires at least 2 bits to store significant. So `_prec` here won't be 1 probably, might be higher.
+
+However, we see: In evalf algorithm, `n=2` decimal digits? Wait evalf(self, n=15, ...) uses decimal digits n. But `_eval_evalf(prec)` expects binary precision. But here it's `self._eval_evalf(2)` — given it's 2 (bits? or decimal?) — in code `def _eval_evalf(self, prec)`, prec is in bits. So 2 bits. For -2, to represent exactly may need more precision, but maybe it still evaluates exactly.
+
+Alternatively: maybe easier path — this whole dance might be unnecessary: The result should just be the boolean checking positivity or negativity.
+
+Given `self=-2, positive=True`, we want `is_extended_positive` = False. The function must return `False` (not None).
+
+Look at final boolean: `bool(not i and (r > 0 if positive else r < 0))`. `r` will be -2.0 from `evalf(2)` (2 decimal digits => -2.0 exactly), `i` is S.Zero. Then `not i` is True since i=0 is False. `positive=True` → check `r>0` → `-2.0 > 0` → False. So bool(True and False)=False.
+
+So `_prec` of r likely isn't 1 (since -2 can't be represented with 1 bit maybe?), so it goes to that branch and returns False.
+
+---
+
+**Step 3 — Confirm no early return None**
+
+Given `-2` is exact integer, `_eval_evalf(2)` should give -2.0 with `_prec` maybe >1, so continues. The result will be False.
+
+Thus, output is `False`.
+
+---
+
+[OUTPUT]
+```
+{
+    "output": false
+}
+```
+[/OUTPUT]

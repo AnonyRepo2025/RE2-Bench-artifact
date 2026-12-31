@@ -1,0 +1,244 @@
+[THOUGHT]
+The function `_matrix_derivative` receives `expr` and `x`. Given the input, `expr` has `_rows=2`, `_cols=2`, and `_mat=null`, meaning it's a matrix expression with no explicit matrix (likely symbolic). We need to trace execution.
+
+First line of interest: 55 `lines = expr._eval_derivative_matrix_lines(x)`. Since input doesn't specify this method's behavior, we assume it returns some list of lines. But for branch prediction, we need to evaluate the conditions that appear.
+
+Branch at line 64: inside `_get_shape(elem)`, condition `isinstance(elem, MatrixExpr)`. This is called for each element `i` inside `parts` (line 61's list comprehension, but then line 69). But note: `parts` is built from `lines`: `parts = [i.build() for i in lines]`, then `parts = [[convert_array_to_matrix(j) for j in i] for i in parts]`. So each line's build returns something iterable of factors, each factor passed to `convert_array_to_matrix`. The result might be a MatrixExpr or not.
+
+However, `_get_shape` is called on each `i` in `parts` inside `get_rank` (line 69: `for i in parts for j in _get_shape(i)`). Here `i` is actually each element in the list `parts` (which is a list of lists of matrix expressions or scalars). Wait: `parts` is list of lists. `for i in parts` iterates over sublists. Then `j in _get_shape(i)` – but `_get_shape(i)` returns either `elem.shape` (a tuple) or `(1,1)`. So `j` iterates over shape entries (integers). Then `j not in (1, None)` checks each dimension size. So `_get_shape` is called for each sublist `i` in `parts`.
+
+Whether `isinstance(elem, MatrixExpr)` is true depends on the type of each sublist `i`. But sublist `i` is itself a list (from `[convert_array_to_matrix(j) for j in i]`). So `i` is a list, not a MatrixExpr. So `isinstance(i, MatrixExpr)` is False. So branch at line 64 taken='N' every time it is called.
+
+How many times is `_get_shape` called? Once per sublist in `parts` (per line). Number of lines = len(lines). We don't know len(lines). But can we infer? Possibly the derivative yields one line per matrix element? Not necessarily. But since not given, maybe typical for a 2x2 matrix expression derivative: actually `_eval_derivative_matrix_lines` might return list of `_MatrixDerivativeLines` objects, each build returns a list of factors. In case of a simple matrix expression, maybe returns one line with the original matrix? Hmm.
+
+But notice: the branch at line 64 is encountered each time `_get_shape` is called. It's called inside `get_rank` for each sublist in `parts`. And `get_rank` is called for each i in parts? Wait line 71: `ranks = [get_rank(i) for i in parts]`. But `parts` is a list of lines, each line is a list of factors. So `get_rank(i)` gets `i` as one line (a list). Inside `get_rank`, `for i in parts` – oh careful: parameter name `parts` inside `get_rank` shadows outer `parts`. So inside `get_rank(parts)`, `parts` is the argument (a line, i.e., list of factors). Then `for i in parts` iterates over factors. So `i` is a factor (a matrix expression or scalar). Then `_get_shape(i)` is called on that factor. So `elem` in `_get_shape` is a factor. So `isinstance(elem, MatrixExpr)` could be true if factor is a MatrixExpr.
+
+Thus the number of calls to `_get_shape` = total number of factors across all lines. And branch taken depends on whether each factor is a MatrixExpr.
+
+Given `expr` is a 2x2 matrix (from input `_rows=2, _cols=2`), likely it's a MatrixSymbol or MatrixExpr. Its derivative w.r.t. scalar x might be ZeroMatrix (if independent) or something. But typical: `_eval_derivative_matrix_lines` for a MatrixExpr with respect to scalar x returns list of `_MatrixDerivativeLines` objects, each build returns [self, 1] or something? Actually in sympy, for matrix expression E, derivative w.r.t. scalar x yields list of lines, each line is a list of factors whose product (with possible transpose) gives the derivative. For a simple MatrixExpr like A (matrix symbol), derivative w.r.t. x is ZeroMatrix if A independent of x, or if x is element? Not given. But likely `expr` is a MatrixExpr, and derivative w.r.t. x yields ZeroMatrix (which is a MatrixExpr). But build of lines? Possibly lines = [ _MatrixDerivativeLines(expr, x) ]? Actually `_eval_derivative_matrix_lines` returns list of `_MatrixDerivativeLines` instances. Their `build()` returns list of factors. For ZeroMatrix, build might return [ZeroMatrix(2,2)]? That would be a MatrixExpr. Then parts = [[ZeroMatrix(2,2)]]. Then `_get_shape` on ZeroMatrix(2,2) -> isinstance MatrixExpr True -> returns shape (2,2). Then get_rank: j in (2,2) -> both not in (1,None) -> True, True -> sum=2. So rank=2. Then branch at line 94: `if rank <= 2:` -> True -> taken='Y'. Then contract_one_dims called for each line. For parts = [[ZeroMatrix(2,2)]], contract_one_dims([ZeroMatrix(2,2)]) -> len(parts)==1 -> returns parts[0] = ZeroMatrix(2,2). So Add.fromiter([ZeroMatrix(2,2)]) = ZeroMatrix(2,2). So result is ZeroMatrix.
+
+But is this the only path? We must consider branch at line 77: `else:` after `if len(parts) == 1:` inside contract_one_dims. That else is only executed if len(parts) > 1. In our case len(parts)=1, so else not taken -> 'N'. But careful: the branch marker is on line 77: `else: ## [BRANCH]taken=??[/BRANCH]`. That branch is encountered once per call to contract_one_dims. How many calls? In line 95: `[contract_one_dims(i) for i in parts]` – one call per line. If only one line, then one call. So branch at line 77 taken='N' (since len(parts)==1, so the if is true, else not taken).
+
+Next branch at line 85: inside else block of len(parts)==1? Actually line 85 is inside the else block (line 77 else). But we don't enter that else because len(parts)==1. So branch at line 85 is never reached. So we don't record anything for line 85? The instructions: "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken, Append 'N' if that branch is not taken." If branch point not encountered, we don't append. But we must replace '??' with a list. If never encountered, list is empty? But the example shows list with entries for each encounter. Possibly we should put empty list? But the format expects a list like ['Y','N',...]. For branch never reached, maybe we put []. But let's see example: they had two branch markers, each got one entry. For branch never taken, maybe still one entry? Actually branch point is the line with `if` or `else`. In Python, an `else` is not a branch point by itself; it's part of the if. But the marker is placed on the `else:` line. That line is only executed if the if condition is false. So if if condition is true, the else line is not executed, so the branch point "taken=??" on else line is not encountered. So we should not append anything. So the list for that branch marker would be empty? But then we replace ?? with []? The example didn't have such case. I think we should put empty list [].
+
+But let's double-check: in example, the else branch on line 14 was taken because the if condition was false. So they got ['Y']. So if the else is not taken, we would have ['N']? No, because the else line is only reached if the if condition is false. So when if condition is true, we never reach the else line, so the branch point on else line is not encountered. So we don't record 'N' for it. So the list should be empty. But the instructions say "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken, Append 'N' if that branch is not taken." So if not encountered, no append. So list empty.
+
+But in our trace, branch at line 77 is an `else:` line. It is encountered only if we reach that line. In our case, we don't reach it because len(parts)==1, so the if is true, we return before else. So branch at line 77 not encountered. So taken=[].
+
+Similarly branch at line 85 is inside the else block, so not encountered. So taken=[].
+
+Now branch at line 64: `if isinstance(elem, MatrixExpr):` – this is encountered for each factor in each line. In our assumed case, one factor which is ZeroMatrix(2,2), a MatrixExpr. So taken='Y' once. So list ['Y'].
+
+But we need to be careful: maybe `expr._eval_derivative_matrix_lines(x)` returns more lines or factors? Not specified. But we can infer from typical sympy behavior. Since input just gives `_rows=2, _cols=2, _mat=null`, it's likely a MatrixSymbol or ZeroMatrix? Actually `_mat=null` suggests it's a MatrixExpr without explicit matrix. Possibly it's a MatrixSymbol. But derivative w.r.t. x (a scalar) would be ZeroMatrix if independent. That yields one line with ZeroMatrix. So our assumption seems plausible.
+
+But let's consider alternative: maybe `_eval_derivative_matrix_lines` returns empty list? Then parts = [], ranks = [], rank = ranks[0] -> IndexError. So not empty.
+
+Another possibility: returns list of lines, each line build returns [self, 1]? For a matrix expression E, derivative w.r.t. scalar x is 0 if E independent of x. So lines might be [ _MatrixDerivativeLines(ZeroMatrix(2,2)) ]? Actually ZeroMatrix._eval_derivative_matrix_lines might return [ZeroMatrix(2,2)]? Not sure. But in sympy, ZeroMatrix._eval_derivative_matrix_lines(x) returns []? Actually in sympy code, ZeroMatrix._eval_derivative_matrix_lines returns []? Let's check memory: In sympy, `_eval_derivative_matrix_lines` for ZeroMatrix returns `[ZeroMatrix(1,1)]`? I recall that for ZeroMatrix, derivative is ZeroMatrix, and it returns a list of `_MatrixDerivativeLines` objects with zero? But not sure. However, given the input, it's a 2x2 matrix. Possibly it's a generic MatrixExpr like A (MatrixSymbol). Its derivative w.r.t. x is ZeroMatrix if x is not an element. So likely lines = [ _MatrixDerivativeLines(ZeroMatrix(2,2)) ]? Actually ZeroMatrix._eval_derivative_matrix_lines might return [ZeroMatrix(2,2)]? Wait, that method returns a list of `_MatrixDerivativeLines` instances, not matrices. So maybe lines = [ _MatrixDerivativeLines(ZeroMatrix(2,2), x) ]? But `_MatrixDerivativeLines.build()` returns list of factors. For ZeroMatrix, build might return [ZeroMatrix(2,2)]? Or maybe [ZeroMatrix(2,2), 1]? Hmm.
+
+Given uncertainty, but we must produce a prediction. The problem likely expects that the branch at 64 is taken (Y) for each factor that is a MatrixExpr. Since parts are built from convert_array_to_matrix on each factor, it's likely that factors are MatrixExprs. So branch 64 taken='Y' possibly multiple times. But how many? Could be more than one factor per line. For a simple derivative, maybe one factor per line. So one line, one factor -> one call to _get_shape -> one 'Y'.
+
+But wait: `_get_shape` is called inside `get_rank`. And `get_rank` is called for each line in `parts` (line 71: `ranks = [get_rank(i) for i in parts]`). So if parts has one line, get_rank called once. Inside get_rank, it iterates over factors in that line, calling _get_shape for each factor. So number of calls to _get_shape = total number of factors across all lines. So branch 64 taken list length = total number of factors.
+
+In our assumed case, one factor -> one 'Y'.
+
+Now branch 94: `if rank <= 2:` – rank=2 from get_rank. So taken='Y'.
+
+Now branch 77: else of len(parts)==1 in contract_one_dims. contract_one_dims is called for each line in parts (line 95). So if one line, one call. len(parts) is length of the line (list of factors). If one factor, len=1, so if true, else not taken -> branch 77 not encountered -> [].
+
+Now branch 85: inside else block, not reached -> [].
+
+But what if `expr._eval_derivative_matrix_lines(x)` returns multiple lines? Possibly for a 2x2 matrix, derivative might yield multiple lines if it's a sum of products? For a simple matrix expression, it's usually one line. But to be safe, maybe we should consider that `expr` is actually a MatrixExpr and x is a scalar, and derivative is ZeroMatrix, which might yield one line with ZeroMatrix. So one factor.
+
+Thus our prediction:
+
+Line 64: ['Y']
+Line 77: []
+Line 85: []
+Line 94: ['Y']
+
+But wait, line 77 is `else:` of `if len(parts) == 1:` inside contract_one_dims. The branch marker is on line 77. That branch point is only encountered if the if condition is false. In our case, if condition true, so else not encountered. So list empty. However, the problem statement says "replace every '??' in 'taken=??' with your prediction of whether the branches are taken". It doesn't specify empty list. In example, they had one entry per encounter. For branch never encountered, maybe they still expect a list with one entry? But how to determine? Possibly they consider the branch point as the line with the marker, and we record 'Y' if that line is executed (i.e., the branch is taken) or 'N' if not. But for an `else:` line, it's executed only if the if condition is false. So if if condition is true, the else line is not executed, so we would record 'N'? But that would be confusing because the else branch is not taken, but the else line is not executed. However, in the example, they had `if not numbered:` and `else:`. They recorded 'N' for the if and 'Y' for the else. That was because the if condition was false, so the if block was not taken, and the else block was taken. So they recorded 'N' for the if line and 'Y' for the else line. So they are recording whether the branch (the block) is taken. For an `else:` line, the branch is taken if the else block is executed. So if else block not executed, we record 'N'. But wait, in our case, the else block is not executed, so we would record 'N' for line 77? But that would mean we have one entry 'N' for line 77. However, the branch point is encountered only when we reach the else line? Actually in Python, the else line is part of the if statement. The branch point is the if condition. The else is just the alternative. But the marker is on the else line. The problem likely treats each marked line as a branch point where we decide 'Y' if that line's block is executed, 'N' if not. But for an `else:` line, its block is executed only if the if condition is false. So if if condition true, else block not executed -> 'N'. But is the else line "encountered"? In execution, we don't execute the else line if if condition true; we skip to after the if-else. So the else line is not executed, but the branch decision is made at the if. So perhaps the marker on else line is just a shorthand for the else branch. So we should record 'Y' if the else block is taken, 'N' if not. That would give one entry per if-else construct per encounter.
+
+In our case, contract_one_dims is called once. len(parts)==1 is true, so we take the if block, not the else block. So else block not taken -> 'N'. So line 77 should be ['N'].
+
+Similarly, line 85 is inside the else block, so it's only reached if we enter the else block. Since we don't, line 85 is never reached, so we don't record anything? But if we consider that line 85 is a branch point (if-elif-else chain), it's only encountered if we reach that code. So if we don't reach it, we don't record. So line 85 should be [].
+
+But let's check the example: they had only two markers: one on if, one on else. They recorded one entry each. So for each if-else pair, we record one entry for the if and one for the else. So for our code, lines 75-77 form an if-else. So we should record one entry for line 75 (if len(parts)==1:) and one for line 77 (else:). But line 75 is not marked with a branch comment. Only line 77 is marked. So we only need to fill line 77. So we need to decide what to put for line 77. Based on the example, they put 'Y' for the else when the else was taken. So if else not taken, we put 'N'. So line 77 should be ['N'].
+
+Similarly, lines 81-86 form an if-elif-else chain? Actually:
+```
+if p1 == Identity(1):
+    pbase = p2
+elif p2 == Identity(1):
+    pbase = p1
+else: ## [BRANCH]taken=??[/BRANCH]
+    pbase = p1*p2
+```
+So there is an else on line 85. That else is only reached if both p1 != Identity(1) and p2 != Identity(1). In our case, we don't even enter this block because we are in the len(parts)==1 case and return early. So line 85 is never reached. So we should put [] for line 85? Or maybe we should consider that the branch point is not encountered, so empty list. But the problem might expect that we still provide a list with one entry? Unclear.
+
+Given the example, they only had branches that were encountered. For branches not encountered, maybe we put empty list. But to be safe, let's think: the instructions say "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken, Append 'N' if that branch is not taken." So if not encountered, no append. So list is empty. So for line 85, since never encountered, we put [].
+
+Now line 94: `if rank <= 2:` is encountered once. rank=2, so taken='Y'. So ['Y'].
+
+Now line 64: encountered for each factor. We assumed one factor -> ['Y']. But could be zero factors? If lines is empty, then parts empty, ranks empty, rank=ranks[0] -> IndexError. So not empty.
+
+What if `expr` is a ZeroMatrix? Then `_eval_derivative_matrix_lines(x)` for ZeroMatrix might return []? Actually in sympy, ZeroMatrix._eval_derivative_matrix_lines returns []? Let's recall: In sympy, `_eval_derivative_matrix_lines` for ZeroMatrix returns `[ZeroMatrix(1, 1)]`? No, that's for `_eval_derivative`? Hmm. Actually I think ZeroMatrix._eval_derivative_matrix_lines returns `[]` because derivative of zero is zero, and it might return empty list to signify no terms? But then `_matrix_derivative` would fail with rank = ranks[0] IndexError. So probably not. Alternatively, it returns `[ZeroMatrix(2,2)]`? But that's not a list of `_MatrixDerivativeLines`. The method returns a list of `_MatrixDerivativeLines` objects. So maybe it returns `[_MatrixDerivativeLines(ZeroMatrix(2,2))]`? But `_MatrixDerivativeLines` is a class that holds `lines`? Not sure.
+
+Given the complexity, I'll assume the typical case: `expr` is a MatrixExpr (like MatrixSymbol), derivative w.r.t. scalar x yields ZeroMatrix, and the lines list has one line with one factor ZeroMatrix(2,2). So one factor -> one call to _get_shape -> 'Y'.
+
+Thus final:
+
+Line 64: ['Y']
+Line 77: ['N'] (since else not taken)
+Line 85: [] (never reached)
+Line 94: ['Y']
+
+But wait, line 77 is an else, and we said we should record 'N' if else not taken. That seems consistent with example where they recorded 'N' for if not taken and 'Y' for else taken. So for else, if else not taken, record 'N'. So line 77 should be ['N'].
+
+But is line 77 encountered? The else line is part of the if statement. In Python, the else line is not executed if the if condition is true. So technically, the else line is not encountered. But the branch decision is made. The problem likely treats the else line as a branch point that is "encountered" whenever the if-else construct is evaluated. So we should record one entry per evaluation of the if-else construct. So for line 77, we record 'N' because the else branch was not taken. So ['N'].
+
+Similarly, for line 85, the if-elif-else construct is evaluated only if we enter the else block of len(parts)==1. Since we don't, the if-elif-else construct is not evaluated at all. So line 85 is not encountered. So [].
+
+But wait, line 85 is an else, and it's part of a nested if-elif-else. If we don't reach that code, we don't record anything. So [].
+
+Thus answer:
+
+Line 64: ['Y']
+Line 77: ['N']
+Line 85: []
+Line 94: ['Y']
+
+But let's double-check if there are any other branches. The code snippet only has branch markers on lines 64, 77, 85, 94. So we only need to fill those.
+
+Now, is it possible that `_get_shape` is called multiple times? Yes, if there are multiple factors. But we assumed one factor. Could there be more? For a 2x2 matrix derivative, maybe it's a sum of two terms? For example, if expr is a product of two matrices, derivative might yield two lines. But input doesn't specify expr's structure beyond _rows=2, _cols=2, _mat=null. That could be a MatrixSymbol or a MatMul with null _mat? Actually _mat=null suggests it's a MatrixExpr without explicit matrix, so likely a MatrixSymbol. Derivative of MatrixSymbol w.r.t. scalar x is ZeroMatrix if independent, which yields one line with ZeroMatrix. So one factor.
+
+Thus our prediction is reasonable.
+
+Now, we need to output the fully annotated code with ?? replaced. We must preserve line numbers exactly. So we will replace the ?? in the comments with the lists.
+
+So:
+
+Line 64: `if isinstance(elem, MatrixExpr): ## [BRANCH]taken=['Y'][/BRANCH]`
+Line 77: `else: ## [BRANCH]taken=['N'][/BRANCH]`
+Line 85: `else: ## [BRANCH]taken=[][/BRANCH]`
+Line 94: `if rank <= 2: ## [BRANCH]taken=['Y'][/BRANCH]`
+
+But wait, line 77 is an else, and we put ['N']. But if the else is not taken, we record 'N'. That seems fine.
+
+However, I recall that in the example, the else branch was taken and they put ['Y']. So if else not taken, ['N'] is correct.
+
+Now, we must ensure we don't miss any other branches. The code has no other branch markers.
+
+Thus final answer.
+
+But let's consider alternative: what if `expr._eval_derivative_matrix_lines(x)` returns empty list? Then parts = [], ranks = [], rank = ranks[0] -> IndexError. So that can't happen.
+
+What if `expr` is ZeroMatrix? Then `_eval_derivative_matrix_lines` might return []? Actually in sympy, ZeroMatrix._eval_derivative_matrix_lines returns []? Let's check sympy source: In sympy/matrices/expressions/matexpr.py, class ZeroMatrix, method _eval_derivative_matrix_lines(self, x): return []? I think it returns [] because derivative of zero is zero, and it doesn't need to return any lines. But then `_matrix_derivative` would fail. So maybe it returns [ZeroMatrix(1,1)]? Actually I recall that for ZeroMatrix, `_eval_derivative_matrix_lines` returns `[ZeroMatrix(1, 1)]`? No, that's for scalar zero? Hmm.
+
+Given the input, it's unlikely to be ZeroMatrix because _mat=null and _rows=2, _cols=2, so it's a 2x2 matrix expression. ZeroMatrix would have _rows and _cols and _mat=None? Actually ZeroMatrix is a subclass of MatrixExpr with _rows and _cols, and _mat might be None? Possibly. But then derivative of ZeroMatrix w.r.t. x is ZeroMatrix. So the result should be ZeroMatrix. So it's plausible that lines = [ZeroMatrix(2,2)]? But that's not a list of _MatrixDerivativeLines. So maybe the method returns [ _MatrixDerivativeLines(ZeroMatrix(2,2)) ]? Not sure.
+
+Given the uncertainty, I'll stick with the most common case: one line, one factor (ZeroMatrix(2,2)), which is a MatrixExpr, so branch 64 taken='Y'.
+
+Thus final answer as above.
+
+Now, format the output with [ANSWER] ... [/ANSWER] and include the entire code with line numbers exactly as given, but with the branch comments filled.
+
+I'll produce the answer accordingly[ANSWER]
+1 from typing import Tuple as tTuple
+2 from sympy.core.logic import FuzzyBool
+3 from functools import wraps, reduce
+4 import collections
+5 from sympy.core import S, Symbol, Integer, Basic, Expr, Mul, Add
+6 from sympy.core.decorators import call_highest_priority
+7 from sympy.core.compatibility import SYMPY_INTS, default_sort_key
+8 from sympy.core.symbol import Str
+9 from sympy.core.sympify import SympifyError, _sympify
+10 from sympy.functions import conjugate, adjoint
+11 from sympy.functions.special.tensor_functions import KroneckerDelta
+12 from sympy.matrices.common import NonSquareMatrixError
+13 from sympy.simplify import simplify
+14 from sympy.matrices.matrices import MatrixKind
+15 from sympy.utilities.misc import filldedent
+16 from sympy.multipledispatch import dispatch
+17 from .matmul import MatMul
+18 from .matadd import MatAdd
+19 from .matpow import MatPow
+20 from .transpose import Transpose
+21 from .inverse import Inverse
+22 from .special import ZeroMatrix, Identity
+23 from sympy.tensor.array.array_derivatives import ArrayDerivative
+24 from sympy.tensor.array.expressions.conv_array_to_matrix import convert_array_to_matrix
+25 from sympy import ImmutableDenseMatrix
+26 from sympy.matrices.expressions.adjoint import Adjoint
+27 from sympy.matrices.expressions.transpose import Transpose
+28 from sympy import I
+29 from sympy.matrices.expressions.inverse import Inverse
+30 from sympy.matrices.expressions.adjoint import Adjoint
+31 from sympy.core.assumptions import check_assumptions
+32 from sympy.matrices.expressions.transpose import transpose
+33 from sympy.matrices.immutable import ImmutableDenseMatrix
+34 from numpy import empty
+35 from sympy import Sum, Mul, Add, MatMul, transpose, trace
+36 from sympy.strategies.traverse import bottom_up
+37 from .applyfunc import ElementwiseApplyFunction
+38 from sympy import MatrixBase
+39 from sympy import Sum, symbols, Dummy
+40 from sympy.core.expr import ExprBuilder
+41 from sympy.core.expr import ExprBuilder
+42 from ...tensor.array.expressions.array_expressions import ArrayTensorProduct
+43 from ...tensor.array.expressions.array_expressions import ArrayContraction
+44 from sympy.matrices.expressions.slice import MatrixSlice
+45 from sympy import MatrixBase
+46 from sympy.matrices.expressions.slice import MatrixSlice
+47 
+48 Basic._constructor_postprocessor_mapping[MatrixExpr] = {
+49     "Mul": [get_postprocessor(Mul)],
+50     "Add": [get_postprocessor(Add)],
+51 }
+52 
+53 def _matrix_derivative(expr, x):
+54     from sympy.tensor.array.array_derivatives import ArrayDerivative
+55     lines = expr._eval_derivative_matrix_lines(x)
+56 
+57     parts = [i.build() for i in lines]
+58 
+59     from sympy.tensor.array.expressions.conv_array_to_matrix import convert_array_to_matrix
+60 
+61     parts = [[convert_array_to_matrix(j) for j in i] for i in parts]
+62 
+63     def _get_shape(elem):
+64         if isinstance(elem, MatrixExpr): ## [BRANCH]taken=['Y'][/BRANCH]
+65             return elem.shape
+66         return 1, 1
+67 
+68     def get_rank(parts):
+69         return sum([j not in (1, None) for i in parts for j in _get_shape(i)])
+70 
+71     ranks = [get_rank(i) for i in parts]
+72     rank = ranks[0]
+73 
+74     def contract_one_dims(parts):
+75         if len(parts) == 1:
+76             return parts[0]
+77         else: ## [BRANCH]taken=['N'][/BRANCH]
+78             p1, p2 = parts[:2]
+79             if p2.is_Matrix:
+80                 p2 = p2.T
+81             if p1 == Identity(1):
+82                 pbase = p2
+83             elif p2 == Identity(1):
+84                 pbase = p1
+85             else: ## [BRANCH]taken=[][/BRANCH]
+86                 pbase = p1*p2
+87             if len(parts) == 2:
+88                 return pbase
+89             else:
+90                 if pbase.is_Matrix:
+91                     raise ValueError("")
+92                 return pbase*Mul.fromiter(parts[2:])
+93 
+94     if rank <= 2: ## [BRANCH]taken=['Y'][/BRANCH]
+95         return Add.fromiter([contract_one_dims(i) for i in parts])
+96 
+97     return ArrayDerivative(expr, x)
+98 
+[/ANSWER]

@@ -1,0 +1,74 @@
+[THOUGHT]
+1. The function `orthogonal_mp_gram` is called with:
+   - `Gram` = 12x12 correlation matrix (string, will be converted by `check_array` to a 2D float array).
+   - `Xy` = 12x1 array.
+   - `n_nonzero_coefs` = 1.
+   - `tol` = None (so the loop runs until `n_active == max_features`).
+   - `norms_squared` = [5.44055527] (not used since `tol` is None).
+   - `copy_Xy` = False.
+
+2. Inside `orthogonal_mp_gram`:
+   - `Gram` becomes F-ordered float array using `check_array`.
+   - `Xy` is converted via `np.asarray`. Since `Xy.ndim == 2` (shape (12,1)), it is not reshaped further (only reshaped if ndim==1).
+   - `copy_Xy=False` and Xy is already writeable? Actually `np.asarray` on a list returns a fresh array which is writeable, so no copy here.
+   - Since `tol` is None and `n_nonzero_coefs` is given (1), we skip tol checks.
+   - `n_nonzero_coefs=1` is valid (<= len(Gram)=12).
+   - `return_path=False`, so `coef` initialized to zeros shape (12,1).
+   - Loop over columns of Xy (only 1 column, k=0):
+     - Calls `_gram_omp(Gram, Xy[:,0], n_nonzero_coefs=1, tol_0=None, tol=None, copy_Gram=True, copy_Xy=False, return_path=False)`.
+
+3. Inside `_gram_omp`:
+   - `Gram` is copied (since copy_Gram=True, though here it uses `Gram.copy('F')`).
+   - `Xy` is 1D slice from Xy[:,0] → shape (12,), writeable, so no copy since `copy_Xy=False`.
+   - `min_float` ≈ 2.22e-16 (float64 eps).
+   - `indices = arange(12)`.
+   - `alpha = Xy` (initial residuals = Xy).
+   - `tol=None` → `max_features = n_nonzero_coefs = 1`.
+   - `L` shape (1,1), `L[0,0]=1.0`.
+   - `n_active = 0`.
+   - Loop:
+     - `lam = argmax(|alpha|)` → index with largest absolute Xy value. Xy values:
+       [0.88986487, 2.33249979, 0.13957277, 0.21592705, -0.48258954, -0.207901, -0.74100454, 0.06184457, -0.82782566, -1.68362053, 0.0210131, 1.53638069]
+       Largest abs: 2.33249979 at index 1 → `lam=1`.
+     - `lam < n_active`? No (1 < 0 False). `alpha[lam]**2 < min_float`? No.
+     - `n_active > 0`? No, so else: `L[0,0] = sqrt(Gram[1,1])`. Gram[1,1]=1.0 → L[0,0]=1.0.
+     - Swap Gram row/col n_active=0 with lam=1: Gram[0] ↔ Gram[1], Gram.T[0] ↔ Gram.T[1], indices[0] ↔ indices[1] → indices[0]=1, indices[1]=0.
+     - Swap Xy[0] ↔ Xy[1] → Xy[0]=2.33249979, Xy[1]=0.88986487.
+     - `n_active=1`.
+     - `gamma = potrs(L[:1,:1], Xy[:1])` → solve L[0,0]*gamma = Xy[0] → gamma = 2.33249979 / 1.0 = 2.33249979. Shape (1,).
+     - `beta = dot(Gram[:, :1], gamma)` → Gram[:,0] * 2.33249979. After swapping, Gram[:,0] was originally Gram[:,1] (column 1 of original) → column values: [0.381506944, 1.0, 0.0598382782, 0.0925732329, -0.206897998, -0.0891322682, -0.317686864, 0.0265142869, -0.35490921, -0.721809509, 0.00900883273, 0.65868417].
+       Multiply each by 2.33249979:
+       beta ≈ [0.88986487? Let's check... wait first element: 0.381506944*2.33249979 ≈ 0.88986487 yes matches Xy[1] originally (after swap Xy[1]=0.88986487). Actually beta[0]=0.88986487, beta[1]=2.33249979, etc.]
+     - `alpha = Xy - beta`.
+     - Since tol=None, check `n_active == max_features` → 1 == 1 → break.
+
+   - Return `(gamma, indices[:n_active], n_active)` → gamma shape (1,), indices[:1] = [1], n_active=1.
+
+4. Back in `orthogonal_mp_gram`:
+   - `return_path=False` → `x, idx, n_iter = out` → x=gamma (shape (1,)), idx=[1], n_iter=1.
+   - `coef[idx, k] = x` → coef[1,0] = 2.33249979 (only nonzero).
+   - So coef shape (12,1) with only coef[1,0]=2.33249979.
+   - `n_iters = [1]`.
+
+5. `Xy.shape[1] == 1` → `n_iters = n_iters[0]` = 1.
+
+6. `return_n_iter` default False → return `np.squeeze(coef)` → shape (12,) array.
+
+7. The final output is a 1D array of length 12, with value 2.33249979 at index 1, zeros elsewhere.
+
+Numerically, the coefficient is computed via residual after one step; but with n_nonzero_coefs=1, it's simply least squares coefficient for the selected atom:
+coef = Xy[1]/Gram[1,1] = 2.33249979 / 1.0 = 2.33249979. But here we must consider that Gram was re-ordered (rows/columns swapped) but the math still uses original correlation. In the normal case with unit norm, the selected coefficient = correlation = 2.33249979. However `_gram_omp` solves via `potrs` with L being Cholesky of Gram submatrix, which here is 1x1 = sqrt(1)=1, so gamma = 2.33249979. So yes.
+
+Thus output array is:
+[0, 2.33249979, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+I will format as list in JSON output.
+
+[/THOUGHT]
+[OUTPUT]
+```
+{
+    "output": [0.0, 2.33249979, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+}
+```
+[/OUTPUT]

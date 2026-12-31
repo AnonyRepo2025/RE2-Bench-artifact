@@ -1,0 +1,109 @@
+[THOUGHT]
+Let’s trace step by step.
+
+Line 4: `if not len(args):` — `args` contains 3 items, so `len(args)` = 3. Condition false → 'N'.
+
+Line 6: `if is_scalar_or_string(args[0]):` — args[0] is a string representation of an array but actually a string? In the input, they are quoted strings inside the list, e.g. `"array([...])"`. But in actual code, these would be numpy arrays likely, though input shows as string. Wait: looking closely, args parameter shows: 
+```
+"args": [
+  "array([0.  , ... ])",
+  "array([...])",
+  null
+]
+```
+This may be literal strings. But in typical usage, it would be actual ndarrays. But since they are given as strings in JSON, maybe they intended them as Python objects? The type isn't clear. Let’s check: In many similar problems, they encode numpy arrays as strings. But here `is_scalar_or_string(args[0])` with string input would be True and raise ValueError. But they probably mean actual ndarray. Let's assume they are numpy arrays created from those strings? The instructions might mean the actual value is the numpy array, but shown as string for representation. Let's treat args[0] as ndarray (not scalar/string). So condition false → 'N'.
+
+Line 12 (inside first loop, i=0):
+x = args[0] (ndarray), not str, iterable, len=10, nrecs=10 → condition True → 'Y'.
+Line 14: isinstance(x, MaskedArray)? Usually it's just ndarray not MaskedArray → False → 'N'. Goes to else line 17.
+Line 17: else branch taken → 'Y'. x = asarray(x) no change.
+Loop i=1: x=args[1] ndarray, len=10, nrecs=10 → condition True → 'Y'. Line 14 → False → 'N', line 17 else → 'Y'.
+Loop i=2: x=args[2]=None. not isinstance(None,str)=True, np.iterable(None)=False → condition False → 'N'. So line 12 'N' for i=2. No line 14/17.
+
+So line 12 outcomes: ['Y','Y','N'].
+Line 14 outcomes: ['N','N'] (only for i=0,1).
+Line 15: if x.ndim>1? not evaluated because line 14 False. So line 15 never executed → branch not encountered? Wait, line 15 is inside the if at line 14. Since line 14 is False, line 15 is not reached at all. So outcomes list for line 15 is empty? But branch annotation is for each time branch point is encountered. If not encountered, taken=[] perhaps? In prior examples, if branch not reached, the list would be empty. But here the branch marker is on line 15, which is only reached if line14 True. Since line14 always False here, line15 never encountered → [].
+
+Line 17 else branch: reached for i=0,1 → ['Y','Y'].
+
+Line 22: second loop. For i=0: seqlist[0]=True → 'Y'. Line 23: x.ndim>1? x is 1D array → False → 'N'. Line 25: isinstance(x, MaskedArray)? False → Line 28 else: xd = x. Line 32: mask = isfinite(xd) → ndarray → 'Y'. For i=1: seqlist[1]=True → 'Y'. Line 23: False → 'N'. Line 25: False → line 28. Line 32: 'Y'. For i=2: seqlist[2]=False → 'N'. So line 22 outcomes: ['Y','Y','N']. Line 23: ['N','N'] (only for i=0,1). Line 32: ['Y','Y'].
+
+Line 25 isinstance check if MaskedArray? For i=0,1: False. So not taken. But branch marker is on line 25? Actually line 25 is `if isinstance(x, np.ma.MaskedArray):` — Wait line 25 in code snippet:
+
+```
+25             if isinstance(x, np.ma.MaskedArray):
+26                 masks.append(~np.ma.getmaskarray(x))
+27                 xd = x.data
+28             else:
+```
+Line 25 is the if. So it is encountered for i=0,1 → taken? False → 'N','N'.
+
+Line 32: `if isinstance(mask, np.ndarray):` — isfinite returns ndarray for float array → True → 'Y','Y'.
+
+Line 36: `if len(masks):` — masks has two elements (from i=0,1) → True → 'Y'.
+
+Line 39: `if len(igood) < nrecs:` — mask is logical_and.reduce of two masks, both all True (since finite values), so igood length = 10, nrecs=10 → 10<10 False → 'N'.
+
+No trimming happens.
+
+Line 44: third loop: for i=0: seqlist[0] True and isinstance(x, MaskedArray)? x is ndarray not masked → False → 'N'. i=1: False → 'N'. i=2: seqlist[2] False → condition False → 'N'. So line 44 outcomes: ['N','N','N'].
+
+Final check: Did we miss any branch markers? Let’s list:
+4, 6, 12, 14, 15, 17, 22, 23, 25, 32, 36, 39, 44.
+
+Line 15: never reached → [].
+Line 25: reached twice (i=0,1) → ['N','N'].
+
+Everything seems consistent.
+
+[/THOUGHT]
+
+[ANSWER]
+1 import numpy as np
+2 
+3 def delete_masked_points(*args):
+4     if not len(args): ## [BRANCH]taken=['N'][/BRANCH]
+5         return ()
+6     if is_scalar_or_string(args[0]): ## [BRANCH]taken=['N'][/BRANCH]
+7         raise ValueError("First argument must be a sequence")
+8     nrecs = len(args[0])
+9     margs = []
+10     seqlist = [False] * len(args)
+11     for i, x in enumerate(args):
+12         if not isinstance(x, str) and np.iterable(x) and len(x) == nrecs: ## [BRANCH]taken=['Y', 'Y', 'N'][/BRANCH]
+13             seqlist[i] = True
+14             if isinstance(x, np.ma.MaskedArray): ## [BRANCH]taken=['N', 'N'][/BRANCH]
+15                 if x.ndim > 1: ## [BRANCH]taken=[] [/BRANCH]
+16                     raise ValueError("Masked arrays must be 1-D")
+17             else: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+18                 x = np.asarray(x)
+19         margs.append(x)
+20     masks = []
+21     for i, x in enumerate(margs):
+22         if seqlist[i]: ## [BRANCH]taken=['Y', 'Y', 'N'][/BRANCH]
+23             if x.ndim > 1:## [BRANCH]taken=['N', 'N'][/BRANCH]
+24                 continue
+25             if isinstance(x, np.ma.MaskedArray): ## [BRANCH]taken=['N', 'N'][/BRANCH]
+26                 masks.append(~np.ma.getmaskarray(x))
+27                 xd = x.data
+28             else:
+29                 xd = x
+30             try:
+31                 mask = np.isfinite(xd)
+32                 if isinstance(mask, np.ndarray): ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+33                     masks.append(mask)
+34             except Exception:
+35                 pass
+36     if len(masks): ## [BRANCH]taken=['Y'][/BRANCH]
+37         mask = np.logical_and.reduce(masks)
+38         igood = mask.nonzero()[0]
+39         if len(igood) < nrecs: ## [BRANCH]taken=['N'][/BRANCH]
+40             for i, x in enumerate(margs):
+41                 if seqlist[i]:
+42                     margs[i] = x[igood]
+43     for i, x in enumerate(margs):
+44         if seqlist[i] and isinstance(x, np.ma.MaskedArray): ## [BRANCH]taken=['N', 'N', 'N'][/BRANCH]
+45             margs[i] = x.filled()
+46     return margs
+47 
+[/ANSWER]

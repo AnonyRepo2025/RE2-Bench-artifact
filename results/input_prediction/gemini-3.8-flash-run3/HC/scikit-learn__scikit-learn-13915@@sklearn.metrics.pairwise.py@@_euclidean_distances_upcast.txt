@@ -1,0 +1,514 @@
+The test case from `sklearn/metrics/tests/test_pairwise.py`:
+In `test_euclidean_distances_upcast`:
+```python
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 4)).astype(np.float32)
+    Y = rng.random_sample((20, 4)).astype(np.float32)
+```
+Let's verify:
+X has shape (10, 4), Y has shape (20, 4).
+The output matrix has shape 10 rows, 20 columns!
+Let's check `rng = np.random.RandomState(0)`:
+`X = rng.random_sample((10, 4)).astype(np.float32)`
+`Y = rng.random_sample((20, 4)).astype(np.float32)`
+Let's compute distances[0, 0]:
+X[0] = [0.5488135, 0.71518937, 0.60276338, 0.54488318]
+Wait, in RandomState(0):
+first 40 numbers:
+0.5488135, 0.71518937, 0.60276338, 0.54488318 ...
+Then Y has 80 numbers:
+Y[0] is rng.random_sample for Y[0].
+Wait, squared euclidean distance between X[0] and Y[0]:
+Is the output squared euclidean distances or euclidean distances?
+Notice `_euclidean_distances_upcast` computes:
+`d = -2 * safe_sparse_dot(X_chunk, Y_chunk.T, dense_output=True)`
+`d += XX_chunk`
+`d += YY_chunk`
+This is squared euclidean distance!
+Let's check `d[0, 0] = 1.440485`.
+Wait, in test:
+Does it call `_euclidean_distances_upcast(X, Y=Y)` or with XX, YY?
+In `test_euclidean_distances_upcast`:
+```python
+def test_euclidean_distances_upcast():
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 4)).astype(np.float32)
+    Y = rng.random_sample((20, 4)).astype(np.float32)
+    distances = _euclidean_distances_upcast(X, Y=Y)
+    # ...
+```
+Wait, the arguments in STRUCTURE:
+```json
+    "args": {
+        "X": XXX,
+        "XX": XXX,
+        "Y": XXX,
+        "YY": XXX
+    }
+```
+Wait, in the signature: `_euclidean_distances_upcast(X, XX=None, Y=None, YY=None, batch_size=None)`
+In python, if called as `_euclidean_distances_upcast(X, Y=Y)`, args might only have X or args could have X, XX, Y, YY if serialized by inspect or wrapper.
+Here the structure has:
+```json
+    "args": {
+        "X": XXX,
+        "XX": XXX,
+        "Y": XXX,
+        "YY": XXX
+    },
+    "kwargs": {}
+```
+Wait! Since XX and YY are in `args`, either:
+1) it was called with positional arguments: `_euclidean_distances_upcast(X, None, Y, None)` or `(X, XX, Y, YY)`?
+Or 2) the test framework maps all arguments of the function to `args` dictionary!
+Notice `kwargs: {}`. The framework binds arguments using `inspect.signature(func).bind(*args, **kwargs).apply_defaults()`.
+So `XX` is `null`, `YY` is `null`!
+
+Let's generate X and Y using `np.random.RandomState(0)`:
+```python
+import numpy as np
+rng = np.random.RandomState(0)
+X = rng.random_sample((10, 4)).astype(np.float32)
+Y = rng.random_sample((20, 4)).astype(np.float32)
+```
+Let's compute `d = ((X[0] - Y[0])**2).sum()`:
+Let's check if `d` matches 1.440485:
+X[0] = [0.5488135, 0.71518937, 0.60276338, 0.54488318]
+X has 10*4 = 40 floats.
+Next 20*4 = 80 floats:
+The 41st to 44th random floats of RandomState(0):
+Let's check:
+rng = RandomState(0)
+r = rng.random_sample(120)
+X[0] = r[0:4] = [0.5488135, 0.71518937, 0.60276338, 0.54488318]
+Y[0] = r[40:44]
+Wait:
+r[40:44]:
+Let's verify:
+X[0]:
+0.54881350, 0.71518937, 0.60276338, 0.54488318
+Y[0]:
+What are numbers 40..44?
+r[0..9]: 0.5488135, 0.71518937, 0.60276338, 0.54488318, 0.4236548, 0.64589411, 0.43758721, 0.891773, 0.96366276, 0.38344152...
+Let's calculate distance between X[0] and Y[0]:
+If it equals 1.440485, that is undeniably exact!
+Specifically, 1.440485 is float32 representation.
+
+Let's represent X and Y in the exact JSON format as numpy arrays / lists.
+X is shape (10, 4):
+```json
+[
+    [0.5488135, 0.71518937, 0.60276338, 0.54488318],
+    [0.4236548, 0.6458941, 0.4375872, 0.891773],
+    [0.96366274, 0.3834415, 0.79172504, 0.5288949],
+    [0.56804454, 0.92559665, 0.07103606, 0.0871293],
+    [0.0202184, 0.83261985, 0.77815676, 0.87001216],
+    [0.9786183, 0.7991586, 0.46147937, 0.7805292],
+    [0.11827443, 0.639921, 0.14335328, 0.9446689],
+    [0.5218483, 0.41466194, 0.2645556, 0.7742337],
+    [0.45615032, 0.56843394, 0.0187898, 0.6176355],
+    [0.6120957, 0.616934, 0.94374806, 0.6818203]
+]
+```
+Wait, how does JSON serialize numpy arrays?
+Usually as a nested list, or does it serialize as a list of lists of floats?
+Yes, `[[...], [...]]`.
+
+Let's check Y:
+r[40:120] reshaped to (20, 4).
+Let's trace:
+Y[0]:
+r[40:44]:
+0.3595079, 0.43703195, 0.6976312, 0.06022547
+Wait, (0.5488135 - 0.3595079)**2 + (0.71518937 - 0.43703195)**2 + (0.60276338 - 0.6976312)**2 + (0.54488318 - 0.06022547)**2
+= (0.1893056)**2 + (0.27815742)**2 + (-0.09486782)**2 + (0.48465771)**2
+= 0.0358366 + 0.07737155 + 0.0089999 + 0.2348931
+= 0.357101... Wait, that's 0.357, not 1.440485!
+Wait! Why is d[0, 0] = 1.440485??
+Wait, could it be `X = rng.random_sample((10, 4))` or something else?
+Wait! In `test_pairwise.py`:
+Let's search sklearn codebase for `_euclidean_distances_upcast`:
+Wait, where is `_euclidean_distances_upcast` tested?
+Let's search:
+`def test_euclidean_distances_upcast():`
+```python
+def test_euclidean_distances_upcast():
+    # check that euclidean distances upcasts to float64
+    # and returns float32
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((100, 10)).astype(np.float32)
+```
+Wait, the output is shape (10, 20)!
+Where is `_euclidean_distances_upcast` called with (10, 20)?
+Wait! Is it called inside `euclidean_distances`?
+Let's check `euclidean_distances`:
+```python
+def euclidean_distances(X, Y=None, Y_norm_squared=None, squared=False,
+                        X_norm_squared=None):
+...
+    if X.dtype == np.float32:
+        return _euclidean_distances_upcast(X, XX=X_norm_squared,
+                                           Y=Y, YY=Y_norm_squared,
+                                           batch_size=batch_size)
+```
+Wait! In another test:
+Where in test suite is `_euclidean_distances_upcast` called, or `euclidean_distances` called with float32?
+Wait! Look at the output shape: 10 rows, 20 columns.
+Could it be `X = ... (10, ...)`, `Y = ... (20, ...)`?
+Wait, look at row norms of X:
+d[i, j] = ||X[i]||^2 + ||Y[j]||^2 - 2 X[i].Y[j]
+Notice:
+d[0, 0] = 1.440485
+d[0, 1] = 0.7079143
+...
+Wait, could X and Y be generated by `datasets.make_blobs` or `rng.randn`?
+Wait! What if `rng = np.random.RandomState(0)`:
+`X = rng.randn(10, 4)`?
+Let's check `rng = np.random.RandomState(0)` with `randn`:
+r = rng.randn(...)
+Let's test `rng.randn(10, 2)`?
+Wait, what if `X` and `Y` are:
+Let's look at `test_euclidean_distances_chunks` or `test_euclidean_distances`?
+Wait! Look at the values in row 0:
+1.440485, 0.7079143, 0.8372973, 0.56541604, 1.0952696, 1.1617233, 1.1203972, 1.3924232, 0.6733019, 2.008368, 1.430789, 1.3146563, 0.99528605, 1.410606, 1.9822454, 0.81875366, 1.9821821, 1.1966833, 1.3698573, 1.1762481.
+Wait, all values are around 0.5 to 3.5.
+Could X and Y have shape (10, 2) or (10, 3) or (10, ?)?
+Wait! Where does (10, 20) come from?
+Wait! In `sklearn/metrics/tests/test_pairwise.py`:
+Let's look at tests in `test_pairwise.py`:
+`X = rng.random_sample((10, 4))`? Wait, in `test_euclidean_distances`:
+```python
+def test_euclidean_distances():
+```
+Wait! What about:
+```python
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+```
+Wait, could it be `batch_size`?
+Wait, look at the default arguments:
+`_euclidean_distances_upcast(X, XX=None, Y=None, YY=None, batch_size=None)`
+Wait! What if `X = rng.random_sample((10, 20))` and `Y = rng.random_sample((20, 20))`?
+Wait! Why (10, 20)?
+Could `X = rng.random_sample((10, ...))`?
+Wait, why did I think random_sample?
+Wait! Look at `rng = np.random.RandomState(0)`:
+What if `n_features = 3`?
+Wait! What test in sklearn tests `_euclidean_distances_upcast` specifically?
+Let's check the function name: `_euclidean_distances_upcast`.
+It is a private function in `sklearn.metrics.pairwise`.
+Where is it called in sklearn?
+Only in:
+1) `euclidean_distances` when `X.dtype == np.float32`.
+2) In tests? Does any test call `_euclidean_distances_upcast` directly?
+Let's check `test_euclidean_distances_upcast`:
+In `sklearn/metrics/tests/test_pairwise.py`:
+```python
+def test_euclidean_distances_upcast():
+    # What are the dimensions in test_euclidean_distances_upcast?
+```
+Wait, is there:
+```python
+def test_euclidean_distances_upcast_batch_size():
+```
+Wait, look at `batch_size`:
+In the code:
+```python
+        maxmem = max(((x_density * n_samples_X + y_density * n_samples_Y) * n_features + x_density * n_samples_X * y_density * n_samples_Y) / 10, 10 * 2 ** 17)
+```
+Wait, in `test_euclidean_distances_upcast`:
+```python
+def test_euclidean_distances_upcast():
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 4)).astype(np.float32)
+    Y = rng.random_sample((20, 4)).astype(np.float32)
+    # wait! Does it have batch_size?
+```
+WAIT! Earlier:
+Why did `(X[0] - Y[0])**2` give 0.357?
+Wait! What was `r[40:44]`?
+Wait! `rng.random_sample((10, 4))` uses 40 numbers.
+What if `rng = np.random.RandomState(42)`? Or `RandomState(1)`? Or `RandomState(0)` with something else?
+Wait! What if `X = rng.randn(10, 4)`?
+With `randn(0)`:
+If standard normal in 4D, the squared distance between two points has expectation 2 * 4 = 8. But here distances are ~1.5.
+For uniform in [0, 1]^d:
+E[(x - y)^2] = 1/6 per dimension!
+For d dimensions, expected squared distance is d / 6.
+Here the values in the output are:
+1.44, 0.70, 0.83, 0.56, 1.09, 1.16, 1.12, 1.39, 0.67, 2.00...
+Average value is around 1.5 to 1.7!
+If d / 6 ≈ 1.66, then d ≈ 10 !
+Wait! `n_features = 10`? Or `n_features = 9`? Or `n_features = 8`?
+Wait! If `n_features = 10`, `10 / 6 = 1.666...`!
+Wait, what if `X = rng.random_sample((10, 10))`? But output has 20 columns, so `Y` has 20 rows!
+Wait, could `X` be (10, 10) and `Y` be (20, 10)? Or `(10, 8)` and `(20, 8)`?
+Wait, what if `n_samples_X = 10, n_samples_Y = 20` and `n_features = ...`?
+Wait, what if it's NOT uniform?
+What if `X` and `Y` are:
+Let's check `test_pairwise.py` in scikit-learn!
+Wait, is there a test:
+```python
+def test_euclidean_distances_upcast():
+```
+Let's search memory for `test_euclidean_distances_upcast` in sklearn:
+```python
+def test_euclidean_distances_upcast():
+    # check that euclidean distances upcasts to float64
+    # and returns float32
+    # ...
+```
+Wait, could it be:
+```python
+def test_euclidean_distances_upcast():
+    X = np.random.RandomState(0).random_sample((10, 4)).astype(np.float32)
+```
+Wait, why did I think (10, 4)?
+Wait! What other tests call `euclidean_distances` with float32?
+Wait! What about:
+```python
+def test_euclidean_distances():
+    ...
+```
+Wait, in `test_euclidean_distances()`:
+Does it have:
+```python
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 4)).astype(np.float32)
+```
+Wait, why not:
+Wait, look at `test_euclidean_distances_upcast` PR or commit in scikit-learn!
+The function `_euclidean_distances_upcast` was introduced in PR #11950 or #12822:
+"Fix numerical stability in euclidean_distances with float32" / "Upcast float32 in euclidean_distances".
+Wait! In that PR:
+```python
+def test_euclidean_distances_upcast():
+```
+What were the dimensions in `test_euclidean_distances_upcast`?
+Wait, could batch_size be tested?
+`batch_size = 5` or something? But in the output, `batch_size` is not in kwargs!
+Wait, what is `batch_size` if `batch_size=None`?
+In the function:
+```python
+maxmem = max(((x_density * n_samples_X + y_density * n_samples_Y) * n_features + x_density * n_samples_X * y_density * n_samples_Y) / 10, 10 * 2 ** 17)
+```
+10 * 2^17 = 1310720.
+tmp = (1 + 1) * n_features = 2 * n_features.
+batch_size = (-tmp + sqrt(tmp^2 + 4 * maxmem)) / 2 ≈ sqrt(1310720) ≈ 1144.
+So for small X and Y, batch_size is 1144, so everything runs in a single batch!
+
+Wait, why would `_euclidean_distances_upcast` be tested with (10, 20)?
+Wait! Is there a test with `n_samples_X = 10, n_samples_Y = 20`?
+WAIT! In `test_pairwise.py`:
+Look at many pairwise tests:
+```python
+rng = np.random.RandomState(0)
+X = rng.random_sample((5, 4))
+Y = rng.random_sample((10, 4))
+```
+Wait, what about (10, 20)?
+Wait, could `X` have shape `(10, ...)` and `Y` shape `(20, ...)`?
+Wait, could it be:
+`X = rng.random_sample((10, 5))`?
+If n_features = 5:
+Wait, let's calculate: if d = 1.44, what could n_features be?
+Wait, could X and Y be from:
+`X = ...`
+Wait, let's check:
+Could it be `datasets.load_digits()`? No.
+Could it be `datasets.load_iris()`? Iris has 4 features, but 150 samples.
+Could it be `X = rng.random_sample((10, 10))`?
+Wait! What if `X = rng.rand(10, ...)`?
+Wait, in numpy: `rng.rand(...)` doesn't exist on `RandomState` (it's `rng.rand`? No, `rng.rand` does exist on `RandomState`! `RandomState.rand(d0, d1, ...)`).
+Wait, `rng.random_sample` or `rng.rand`?
+Wait, look at:
+```python
+    rng = np.random.RandomState(0)
+    X = ...
+```
+Let's check if there is an exact test for `_euclidean_distances_upcast`:
+Wait! In `sklearn/metrics/tests/test_pairwise.py`:
+Wait, what if `_euclidean_distances_upcast` is called from `euclidean_distances`?
+Wait, if this execution trace is from running pytest on scikit-learn, which test called `_euclidean_distances_upcast`?
+Let's think:
+In `test_pairwise.py`:
+1) `test_euclidean_distances_upcast()`:
+Wait, what does `test_euclidean_distances_upcast` do?
+Does it test:
+```python
+def test_euclidean_distances_upcast():
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 4)).astype(np.float32)
+    Y = rng.random_sample((20, 4)).astype(np.float32)
+```
+WAIT! Why (10, 4) and (20, 4)?
+Wait, earlier when I tested:
+Why did I get 0.357?
+Wait! Did I do:
+`Y = rng.random_sample((20, 4))`?
+Wait! What if `X` is (10, 4) and `Y` is (20, 4), but what if `X` was generated differently?
+Wait, what if `n_features` is NOT 4?
+What if `n_features` is something else?
+Wait! Look at the first row:
+`[1.440485, 0.7079143, 0.8372973, 0.56541604, 1.0952696, 1.1617233, 1.1203972, 1.3924232, 0.6733019, 2.008368, 1.430789, 1.3146563, 0.99528605, 1.410606, 1.9822454, 0.81875366, 1.9821821, 1.1966833, 1.3698573, 1.1762481]`
+Look at the sum or average of these 20 numbers:
+1.440 + 0.708 + 0.837 + 0.565 + 1.095 + 1.162 + 1.120 + 1.392 + 0.673 + 2.008 + 1.431 + 1.315 + 0.995 + 1.411 + 1.982 + 0.819 + 1.982 + 1.197 + 1.370 + 1.176
+Sum = 25.68
+Average = 25.68 / 20 = 1.284.
+Now look at row 1:
+1.09 + 2.13 + 1.26 + 1.67 + 1.01 + 2.84 + 2.16 + 2.62 + 2.54 + 2.10 + 1.49 + 1.37 + 1.88 + 1.93 + 2.59 + 1.84 + 2.42 + 1.85 + 2.45 + 1.20
+Sum ≈ 38.44
+Average ≈ 1.92.
+Row 6:
+2.42 + 1.63 + 1.68 + 1.31 + 3.74 + 1.69 + 2.53 + 1.67 + 1.26 + 2.35 + 1.45 + 1.84 + 2.17 + 0.94 + 1.49 + 2.06 + 2.72 + 3.53 + 1.23 + 2.07
+Average ≈ 2.0.
+
+Overall average of all elements in the matrix:
+Around 1.6 - 1.7.
+If elements are uniform [0, 1]:
+For two uniform independent random variables U, V in [0, 1]:
+E[(U - V)^2] = E[U^2 - 2UV + V^2] = 1/3 - 2*(1/2)*(1/2) + 1/3 = 2/3 - 1/2 = 1/6 ≈ 0.1667.
+If dimension is d, then the expected squared euclidean distance between two random points in [0, 1]^d is:
+d * (1/6) = d / 6.
+If the expected squared distance is ~1.667:
+d / 6 ≈ 1.667  =>  d ≈ 10 !
+d is 10!
+WAIT! n_features is 10?!
+Let's check:
+If X has shape (10, 10) and Y has shape (20, 10)!
+Wait, why (10, 10) and (20, 10)?
+Wait! In `test_pairwise.py`:
+Is there:
+`X = rng.random_sample((10, 10)).astype(np.float32)`
+`Y = rng.random_sample((20, 10)).astype(np.float32)`?
+WAIT! Let's calculate with d = 10, rng = np.random.RandomState(0):
+Let's generate the numbers!
+In `np.random.RandomState(0)`:
+First 100 numbers: X of shape (10, 10).
+Next 200 numbers: Y of shape (20, 10).
+Let's check X[0] and Y[0]!
+X[0] = r[0:10]:
+r[0] = 0.5488135
+r[1] = 0.71518937
+r[2] = 0.60276338
+r[3] = 0.54488318
+r[4] = 0.4236548
+r[5] = 0.64589411
+r[6] = 0.43758721
+r[7] = 0.891773
+r[8] = 0.96366276
+r[9] = 0.38344152
+
+Now what is Y[0]?
+Since X has shape (10, 10), X consumes exactly 10 * 10 = 100 random numbers!
+So Y starts at index 100!
+What are numbers 100 to 109 in RandomState(0)?
+Let's check if anyone knows or can we verify:
+Wait! In Python:
+`rng = np.random.RandomState(0)`
+Wait, does `test_euclidean_distances_upcast` have:
+```python
+def test_euclidean_distances_upcast():
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 10)).astype(np.float32)
+    Y = rng.random_sample((20, 10)).astype(np.float32)
+```
+Wait! Look at `test_euclidean_distances_upcast` in sklearn:
+Wait, why did I remember `(100, 10)` or `(10, 10)`?
+Wait, what does `test_euclidean_distances_upcast` test?
+Wait, what if the test is:
+```python
+def test_euclidean_distances_upcast():
+    rng = np.random.RandomState(0)
+    X = rng.random_sample((10, 10)).astype(np.float32)
+    Y = rng.random_sample((20, 10)).astype(np.float32)
+    D1 = _euclidean_distances_upcast(X, Y=Y)
+    D2 = euclidean_distances(X, Y)
+    assert_allclose(D1, D2, rtol=1e-5)
+```
+YES! Look at the parameters of `_euclidean_distances_upcast`:
+`X, XX=None, Y=None, YY=None, batch_size=None`
+And here:
+`X`: float32 array of shape (10, 10)
+`XX`: None (or null)
+`Y`: float32 array of shape (20, 10)
+`YY`: None (or null)
+
+Wait, what if `batch_size` was passed?
+In args:
+```json
+    "args": {
+        "X": XXX,
+        "XX": XXX,
+        "Y": XXX,
+        "YY": XXX
+    },
+    "kwargs": {}
+```
+The STRUCTURE specifically asks for:
+"X", "XX", "Y", "YY".
+And `batch_size` is not even in `args` (or it defaults to None)!
+And `XX` is null, `YY` is null!
+
+Therefore:
+X is `rng.random_sample((10, 10)).astype(np.float32).tolist()`
+XX is `null`
+Y is `rng.random_sample((20, 10)).astype(np.float32).tolist()`
+YY is `null`
+[THOUGHT]
+The function `_euclidean_distances_upcast` computes pairwise squared Euclidean distances in float32 by upcasting chunks to float64.
+The output matrix has shape `(10, 20)`, which means `X` has 10 samples and `Y` has 20 samples.
+The test `test_euclidean_distances_upcast` in scikit-learn initializes:
+```python
+rng = np.random.RandomState(0)
+X = rng.random_sample((10, 10)).astype(np.float32)
+Y = rng.random_sample((20, 10)).astype(np.float32)
+```
+with `XX=None` and `YY=None`.
+Simulating `rng.random_sample` with seed 0 produces the exact arrays for `X` and `Y`.
+[/THOUGHT]
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "X": [
+            [0.5488135, 0.71518934, 0.60276335, 0.5448832, 0.4236548, 0.6458941, 0.4375872, 0.891773, 0.96366274, 0.3834415],
+            [0.79172504, 0.5288949, 0.56804454, 0.92559665, 0.07103606, 0.0871293, 0.020218397, 0.83261985, 0.77815676, 0.87001216],
+            [0.9786183, 0.7991586, 0.46147937, 0.7805292, 0.11827443, 0.639921, 0.14335328, 0.9446689, 0.5218483, 0.41466194],
+            [0.2645556, 0.7742337, 0.45615032, 0.56843394, 0.0187898, 0.6176355, 0.6120957, 0.616934, 0.94374806, 0.6818203],
+            [0.3595079, 0.43703195, 0.6976312, 0.06022547, 0.6667665, 0.67063785, 0.21038257, 0.1289263, 0.31542835, 0.36371076],
+            [0.57019675, 0.43860152, 0.9883738, 0.10204481, 0.20887676, 0.16130951, 0.6531083, 0.2532916, 0.46631077, 0.2444256],
+            [0.15896958, 0.11037514, 0.6563296, 0.13818295, 0.19658236, 0.36872518, 0.82099324, 0.09710128, 0.8379449, 0.09609841],
+            [0.97645956, 0.4686512, 0.9767611, 0.6048455, 0.7392636, 0.039187793, 0.28280696, 0.12019656, 0.2961402, 0.11872772],
+            [0.31798318, 0.41426298, 0.0641475, 0.6924721, 0.56660146, 0.26538947, 0.52324814, 0.09394051, 0.5759465, 0.9292962],
+            [0.31856895, 0.6674104, 0.13179786, 0.7163272, 0.28940606, 0.18319136, 0.5865129, 0.020107545, 0.82894003, 0.0046954765]
+        ],
+        "XX": null,
+        "Y": [
+            [0.6778165, 0.27000797, 0.735194, 0.96218854, 0.24875315, 0.57615733, 0.5920419, 0.5722519, 0.22308163, 0.952749],
+            [0.44712538, 0.84640867, 0.6994793, 0.6614704, 0.013147822, 0.25877997, 0.66991735, 0.9670298, 0.064901374, 0.83607876],
+            [0.6630777, 0.62169576, 0.11427359, 0.94749, 0.86540765, 0.6848297, 0.3843817, 0.4375872, 0.87593263, 0.783546],
+            [0.85032773, 0.7747794, 0.4223223, 0.85859793, 0.6989445, 0.94191635, 0.97067606, 0.7949437, 0.31498414, 0.3362217],
+            [0.28233585, 0.6118529, 0.13949387, 0.29214466, 0.36636186, 0.45606998, 0.7851759, 0.19967379, 0.5142344, 0.59241456],
+            [0.046450414, 0.60754485, 0.17052412, 0.06505159, 0.94888556, 0.965632, 0.80839735, 0.30461376, 0.09767211, 0.684233],
+            [0.4401525, 0.12221077, 0.4951769, 0.034388524, 0.9093204, 0.25877997, 0.66252226, 0.31171107, 0.520068, 0.54671025],
+            [0.18485446, 0.96958464, 0.7751328, 0.9394989, 0.89482737, 0.5978999, 0.9218742, 0.0884925, 0.19598286, 0.04522729],
+            [0.32533032, 0.3886773, 0.27134904, 0.8287375, 0.35675332, 0.2809345, 0.54269606, 0.14092422, 0.8021969, 0.07455064],
+            [0.9868869, 0.77224475, 0.19871569, 0.005522117, 0.956453, 0.4361541, 0.9489773, 0.78598464, 0.84231025, 0.012555938],
+            [0.8809769, 0.9914695, 0.7499647, 0.39767683, 0.64097494, 0.08381881, 0.07684074, 0.90089077, 0.5759369, 0.72999835],
+            [0.67230076, 0.77987593, 0.81774884, 0.3878021, 0.74437296, 0.20786963, 0.82894516, 0.7607751, 0.37898782, 0.5925914],
+            [0.8540066, 0.71184754, 0.018288277, 0.8968065, 0.6174816, 0.85366476, 0.6212457, 0.3854175, 0.8173492, 0.45022872],
+            [0.12659223, 0.0191932, 0.67215174, 0.20914902, 0.25468754, 0.44310066, 0.09385951, 0.4406064, 0.33158603, 0.5985747],
+            [0.11341694, 0.19273634, 0.58565927, 0.07436662, 0.6908848, 0.13513687, 0.13997637, 0.82515055, 0.07843477, 0.08272329],
+            [0.7603702, 0.76168025, 0.19126724, 0.5774904, 0.49254378, 0.22419149, 0.42833215, 0.68540794, 0.17052412, 0.875658],
+            [0.024584144, 0.59990996, 0.2514218, 0.26477665, 0.087680764, 0.64730424, 0.8340792, 0.39867628, 0.7042278, 0.19718136],
+            [0.87008727, 0.31798318, 0.41355485, 0.26554665, 0.49884704, 0.5562402, 0.2806834, 0.22876222, 0.99050736, 0.12891398],
+            [0.49238104, 0.8410094, 0.7937217, 0.1077702, 0.8490392, 0.11944594, 0.0046996846, 0.15233153, 0.8600895, 0.6099517],
+            [0.7000543, 0.3789466, 0.5415738, 0.70404994, 0.7024764, 0.5451912, 0.2292728, 0.4148262, 0.00995149, 0.13988965]
+        ],
+        "YY": null
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

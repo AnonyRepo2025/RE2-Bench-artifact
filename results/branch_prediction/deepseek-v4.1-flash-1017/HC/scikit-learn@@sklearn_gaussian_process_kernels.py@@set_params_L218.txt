@@ -1,0 +1,108 @@
+[THOUGHT]
+We trace `set_params` with params = {"length_scale": ..., "length_scale_bounds": [...]}.
+
+Line 24: `if not params:` — params is non-empty dict → not taken → 'N'.
+
+Line 26: get_params(deep=True) is called. Let's trace get_params for self (a kernel with length_scale and length_scale_bounds). The __init__ signature of this kernel presumably has parameters (length_scale=..., length_scale_bounds=...) with no varargs, no VAR_KEYWORD.
+
+Loop over init_sign.parameters.values():
+- parameter 'self' → kind POSITIONAL_OR_KEYWORD, name == 'self' → condition at line 13: kind != VAR_KEYWORD (True) AND name != 'self' (False) → overall False → 'N'.
+- parameter 'length_scale' → kind POSITIONAL_OR_KEYWORD, name != 'self' → True → 'Y'. Line 15: kind == VAR_POSITIONAL? No → 'N'.
+- parameter 'length_scale_bounds' → same as above → line 13 'Y', line 15 'N'.
+
+Line 17: len(varargs) == 0 → condition False → 'N'.
+
+So get_params branches: [N, Y, N, Y, N, N] (order: line13 for self, line15 for self, line13 for length_scale, line15 for length_scale, line13 for length_scale_bounds, line15 for length_scale_bounds, then line17).
+
+Wait, ordering per iteration:
+Iteration 1 (self): line13 'N', line15 'N'
+Iteration 2 (length_scale): line13 'Y', line15 'N'
+Iteration 3 (length_scale_bounds): line13 'Y', line15 'N'
+Then line17: 'N'.
+
+So get_params: line13: [N, Y, Y], line15: [N, N, N], line17: [N].
+
+Back to set_params:
+
+Loop over params.items(): two items: length_scale, length_scale_bounds.
+
+Item 1: key='length_scale', value=0.11197917226857704
+Line 29: split = key.split('__', 1) → ['length_scale'], len(split)=1 → condition False → 'N'.
+Line 35: else branch → 'Y'.
+Line 36: if key not in valid_params → 'length_scale' is in valid_params (since get_params returned it) → condition False → 'N'.
+
+Item 2: key='length_scale_bounds', value=[1e-05, 100000.0]
+Line 29: len(split)=1 → 'N'.
+Line 35: 'Y'.
+Line 36: key in valid_params → 'N'.
+
+So set_params branches in order:
+Line 24: 'N'
+Line 29: 'N' (item1), 'N' (item2)
+Line 35: 'Y' (item1), 'Y' (item2)
+Line 36: 'N' (item1), 'N' (item2)
+
+But wait — get_params is called inside set_params at line 26, so its branches occur between line 24 and line 29. The annotation asks per branch point encountered in execution. The branch markers appear in both methods. Since set_params calls get_params, get_params branches execute too.
+
+Order of execution:
+- set_params line 24: 'N'
+- get_params line 13: [N, Y, Y]
+- get_params line 15: [N, N, N]
+- get_params line 17: 'N'
+- set_params line 29: ['N', 'N']
+- set_params line 35: ['Y', 'Y']
+- set_params line 36: ['N', 'N']
+
+The annotations for each branch marker should list all outcomes at that branch point across the whole execution. So:
+
+Line 13 (get_params): [N, Y, Y]
+Line 15 (get_params): [N, N, N]
+Line 17 (get_params): [N]
+Line 24 (set_params): [N]
+Line 29 (set_params): [N, N]
+Line 35 (set_params): [Y, Y]
+Line 36 (set_params): [N, N]
+[/THOUGHT]
+
+[ANSWER]
+1 from abc import ABCMeta, abstractmethod
+2 from inspect import signature
+3 
+4 class Kernel(metaclass=ABCMeta):
+5 
+6     def get_params(self, deep=True):
+7         params = dict()
+8         cls = self.__class__
+9         init = getattr(cls.__init__, 'deprecated_original', cls.__init__)
+10         init_sign = signature(init)
+11         args, varargs = ([], [])
+12         for parameter in init_sign.parameters.values():
+13             if parameter.kind != parameter.VAR_KEYWORD and parameter.name != 'self': ## [BRANCH]taken=['N', 'Y', 'Y'][/BRANCH]
+14                 args.append(parameter.name)
+15             if parameter.kind == parameter.VAR_POSITIONAL: ## [BRANCH]taken=['N', 'N', 'N'][/BRANCH]
+16                 varargs.append(parameter.name)
+17         if len(varargs) != 0: ## [BRANCH]taken=['N'][/BRANCH]
+18             raise RuntimeError("scikit-learn kernels should always specify their parameters in the signature of their __init__ (no varargs). %s doesn't follow this convention." % (cls,))
+19         for arg in args:
+20             params[arg] = getattr(self, arg)
+21         return params
+22 
+23     def set_params(self, **params):
+24         if not params: ## [BRANCH]taken=['N'][/BRANCH]
+25             return self
+26         valid_params = self.get_params(deep=True)
+27         for key, value in params.items():
+28             split = key.split('__', 1)
+29             if len(split) > 1: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+30                 name, sub_name = split
+31                 if name not in valid_params:
+32                     raise ValueError('Invalid parameter %s for kernel %s. Check the list of available parameters with `kernel.get_params().keys()`.' % (name, self))
+33                 sub_object = valid_params[name]
+34                 sub_object.set_params(**{sub_name: value})
+35             else: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+36                 if key not in valid_params: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+37                     raise ValueError('Invalid parameter %s for kernel %s. Check the list of available parameters with `kernel.get_params().keys()`.' % (key, self.__class__.__name__))
+38                 setattr(self, key, value)
+39         return self
+40 
+[/ANSWER]

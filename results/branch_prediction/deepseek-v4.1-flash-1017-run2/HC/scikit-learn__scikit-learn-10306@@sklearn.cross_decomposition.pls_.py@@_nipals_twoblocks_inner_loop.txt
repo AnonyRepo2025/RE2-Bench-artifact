@@ -1,0 +1,168 @@
+[THOUGHT]
+We need to trace the inner loop for this input. X is 4x3, Y is 4x2, mode="B", norm_y_weights=True.
+
+Initial: y_score = Y[:, [0]] (4x1), x_weights_old = 0, ite = 1, X_pinv = Y_pinv = None.
+
+Iteration 1:
+- mode == "B" → True, so `if X_pinv is None` → True (X_pinv is None) → taken=Y. X_pinv computed.
+- x_weights = X_pinv @ y_score.
+- Check np.dot(x_weights.T, x_weights) < eps. With pinv2, x_weights is unit norm-ish (projection), so this won't be < eps typically. So taken=N (not taken, skip adding eps).
+- Normalize x_weights.
+- x_score = X @ x_weights.
+- mode == "B" → True. `if Y_pinv is None` → True → taken=Y. Y_pinv computed.
+- y_weights = Y_pinv @ x_score.
+- norm_y_weights → True → taken=Y. Normalize y_weights.
+- y_score = Y @ y_weights / (...).
+- Compute x_weights_diff. First iteration x_weights_old=0, so diff = x_weights, norm squared = ~1. tol=1e-6, so 1 < 1e-6 is False, but Y.shape[1]=2, not 1. So condition False → taken=N (don't break).
+- ite == max_iter? 1 == 500 → False → taken=N.
+- x_weights_old = x_weights, ite=2.
+
+Iteration 2:
+- mode == "B" → True. X_pinv is None? No, it's set → taken=N.
+- x_weights = X_pinv @ y_score.
+- Check x_weights norm < eps → typically not, taken=N.
+- Normalize, x_score = X @ x_weights.
+- Y_pinv is None? No → taken=N.
+- y_weights = Y_pinv @ x_score.
+- norm_y_weights True → taken=Y.
+- y_score computed.
+- x_weights_diff = x_weights - x_weights_old. Likely small but not < 1e-6 initially. Iterative; depends on convergence. With these values, likely converges after few iterations (maybe 2-4). Need to guess.
+
+Given small data and max_iter=500, typically converges quickly (within ~2-5 iterations for NIPALS). Let's assume it converges at iteration 2 or 3.
+
+Iteration 2 diff: likely small but >1e-6? Hard to say exactly. NIPALS typically converges in a few iterations. For 4x3 X with rank ~3, PLS component converges fast. Let's guess iteration 2 diff check: False (not converged yet) → taken=N. ite==500? No → N.
+
+Iteration 3: X_pinv not None (N), norm check N, Y_pinv not None (N), norm_y_weights Y, diff check: likely now < 1e-6 → taken=Y (break). 
+
+So iteration 3 breaks.
+
+Let's count branch outcomes in order of execution:
+
+Iter1:
+1. X_pinv is None: Y
+2. x_weights norm < eps: N
+3. Y_pinv is None: Y
+4. norm_y_weights: Y
+5. diff < tol or Y.shape[1]==1: N
+6. ite == max_iter: N
+
+Iter2:
+1. X_pinv is None: N
+2. norm < eps: N
+3. Y_pinv is None: N
+4. norm_y_weights: Y
+5. diff check: N (assume not converged)
+6. ite == max_iter: N
+
+Iter3:
+1. X_pinv is None: N
+2. norm < eps: N
+3. Y_pinv is None: N
+4. norm_y_weights: Y
+5. diff check: Y (converged, break)
+6. ite == max_iter: not reached (break before)
+
+So total sequence for each branch marker:
+
+Line 24 (X_pinv is None): Y, N, N → ['Y','N','N']
+Line 29 (norm < eps): N, N, N → ['N','N','N']
+Line 34 (Y_pinv is None): Y, N, N → ['Y','N','N']
+Line 39 (norm_y_weights): Y, Y, Y → ['Y','Y','Y']
+Line 43 (diff < tol or Y.shape[1]==1): N, N, Y → ['N','N','Y']
+Line 45 (ite == max_iter): N, N (only reached twice since break at iter3 line 43) → ['N','N']
+
+But wait - line 45 check: iter1 N, iter2 N, iter3 not executed because break at line 43. So ['N','N'].
+
+Hmm but is convergence at iter3 correct? Possibly at iter2? If converged at iter2: diff check line 43 iter2: Y, then break. Then line 45 checked only once (iter1): N. That would give line43: ['N','Y'], line45: ['N'].
+
+NIPALS on 4x3 with rank 1 component extraction: convergence tolerance 1e-6. Usually takes maybe 2-5 iterations. Let me think: the data is small, the weights update. Could converge in 2-3. Without exact computation hard to be certain. Let's assume 3 iterations (common for such small data). But many sklearn tests show PLS converges in ~3-4 iterations for small data. I'll go with 3 iterations for the sequence.
+
+Actually let me reconsider: with 4 samples and 3 features X, Y 2 components. First component extraction: since Y is rank 1 effectively here (Y columns look like scaled version with tiny second column)? Looking at Y values, second column is much smaller (~0.02-0.06) vs first (~1e-16). Actually first column of Y is ~1e-16 (essentially zero numerically), so Y is effectively rank 1. That means Y.shape[1]==1 would trigger... no, Y.shape[1] is 2. But numerically Y first column is ~0. So y_score initial = Y[:,0] ≈ 0. Then x_weights = X_pinv @ y_score ≈ 0. Then norm check < eps → likely True! That would mean at iter1 line29 taken=Y.
+
+Wait, y_score = Y[:, [0]] which is approximately zero vector. Then x_weights = X_pinv @ y_score ≈ 0. np.dot(x_weights.T, x_weights) ≈ 0 < eps → True → taken=Y. Then x_weights += eps, normalize. This changes things.
+
+But then x_weights becomes some direction from adding eps uniformly? Actually x_weights is near zero, adding eps makes it eps*ones, normalized to uniform weights. Then x_score = X @ x_weights (sum of features). Then y_weights computed, y_score updates.
+
+So iter1 line29: Y (since y_score ~0 initially).
+
+Iter2: after iter1, y_score = Y @ y_weights which is nonzero (since Y second column nonzero, y_weights from x_score). So x_weights = X_pinv @ y_score nonzero → norm check likely N.
+
+But X_pinv was computed at iter1 (mode B). X_pinv = pinv2(X). X rank? X 4x3 likely full rank 3. pinv2(X) is 3x4. y_score 4x1. x_weights = pinv2(X) @ y_score. If y_score nonzero, x_weights nonzero.
+
+So iter2 line29: N.
+
+Iter3: similar N, unless converged. 
+
+Convergence: iter2 diff could be large (since iter1 x_weights was uniform from eps trick, iter2 x_weights from pinv differs). So iter2 line43: N. Iter3: diff maybe still > tol? Could take more iterations. Hard to determine exactly.
+
+Given uncertainty, but common sklearn behavior for such degenerate Y (rank 1) — the algorithm may converge within a few iterations since effective problem is rank 1 in Y. Let me guess convergence at iter3 or iter4.
+
+I'll go with: iter1 line29=Y (due to ~zero y_score), then N thereafter.
+
+Let me pick 3 iterations for total: iter1: X_pinv Y, norm Y, Y_pinv Y, norm_y Y, diff N, ite N. iter2: X_pinv N, norm N, Y_pinv N, norm_y Y, diff N, ite N. iter3: X_pinv N, norm N, Y_pinv N, norm_y Y, diff Y (converged), ite not reached.
+
+Sequences:
+Line24: ['Y','N','N']
+Line29: ['Y','N','N']
+Line34: ['Y','N','N']
+Line39: ['Y','Y','Y']
+Line43: ['N','N','Y']
+Line45: ['N','N']
+
+That's my best guess. 
+[/THOUGHT]
+
+[ANSWER]
+1 import warnings
+2 from abc import ABCMeta, abstractmethod
+3 import numpy as np
+4 from scipy.linalg import pinv2, svd
+5 from scipy.sparse.linalg import svds
+6 from ..base import BaseEstimator, RegressorMixin, TransformerMixin
+7 from ..utils import check_array, check_consistent_length
+8 from ..utils.extmath import svd_flip
+9 from ..utils.validation import check_is_fitted, FLOAT_DTYPES
+10 from ..exceptions import ConvergenceWarning
+11 from ..externals import six
+12 
+13 __all__ = ['PLSCanonical', 'PLSRegression', 'PLSSVD']
+14 
+15 def _nipals_twoblocks_inner_loop(X, Y, mode="A", max_iter=500, tol=1e-06,
+16                                  norm_y_weights=False):
+17     y_score = Y[:, [0]]
+18     x_weights_old = 0
+19     ite = 1
+20     X_pinv = Y_pinv = None
+21     eps = np.finfo(X.dtype).eps
+22     while True:
+23         if mode == "B":
+24             if X_pinv is None: ## [BRANCH]taken=['Y', 'N', 'N'][/BRANCH]
+25                 X_pinv = pinv2(X, check_finite=False)
+26             x_weights = np.dot(X_pinv, y_score)
+27         else:
+28             x_weights = np.dot(X.T, y_score) / np.dot(y_score.T, y_score)
+29         if np.dot(x_weights.T, x_weights) < eps: ## [BRANCH]taken=['Y', 'N', 'N'][/BRANCH]
+30             x_weights += eps
+31         x_weights /= np.sqrt(np.dot(x_weights.T, x_weights)) + eps
+32         x_score = np.dot(X, x_weights)
+33         if mode == "B":
+34             if Y_pinv is None: ## [BRANCH]taken=['Y', 'N', 'N'][/BRANCH]
+35                 Y_pinv = pinv2(Y, check_finite=False)
+36             y_weights = np.dot(Y_pinv, x_score)
+37         else:
+38             y_weights = np.dot(Y.T, x_score) / np.dot(x_score.T, x_score)
+39         if norm_y_weights: ## [BRANCH]taken=['Y', 'Y', 'Y'][/BRANCH]
+40             y_weights /= np.sqrt(np.dot(y_weights.T, y_weights)) + eps
+41         y_score = np.dot(Y, y_weights) / (np.dot(y_weights.T, y_weights) + eps)
+42         x_weights_diff = x_weights - x_weights_old
+43         if np.dot(x_weights_diff.T, x_weights_diff) < tol or Y.shape[1] == 1: ## [BRANCH]taken=['N', 'N', 'Y'][/BRANCH]
+44             break
+45         if ite == max_iter: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+46             warnings.warn('Maximum number of iterations reached',
+47                           ConvergenceWarning)
+48             break
+49         x_weights_old = x_weights
+50         ite += 1
+51     return x_weights, y_weights, ite
+52 
+[/ANSWER]

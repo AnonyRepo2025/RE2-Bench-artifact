@@ -1,0 +1,56 @@
+We need to determine what `newbackend` value would lead to `switch_backend(newbackend)` returning `None` and produce no JSON-visible side effects other than `None` output.
+
+Looking at the given code: `switch_backend` has many branches.  
+If `newbackend` is `'agg'` (a valid non-interactive backend), then:
+- `newbackend is not rcsetup._auto_backend_sentinel`
+- `old_backend = rcParams._get('backend')` — obtains something
+- `module = backend_registry.load_backend_module('agg')` — loads Agg backend module
+- `canvas_class = module.FigureCanvas` — Agg canvas
+- `required_framework = canvas_class.required_interactive_framework` — Agg has `None` for `required_interactive_framework`
+- `new_figure_manager = getattr(module, 'new_figure_manager', None)` — exists in Agg? Possibly, but let's check: in newer versions, maybe removed and dynamically created? Actually, they handle `new_figure_manager is None` inside.
+- It creates `backend_mod` class, possibly `new_figure_manager` etc.
+- `manager_class = getattr(canvas_class, 'manager_class', None)` — Agg canvas has `FigureManagerBase` as manager_class? Might be `FigureManagerBase` or Agg-specific manager.
+- Then checks `manager_pyplot_show = inspect.getattr_static(manager_class, 'pyplot_show', None)` — figure manager base has `pyplot_show` as classmethod? Possibly equals base one.
+- `show = getattr(module, 'show', None)` — Agg module has a `show` function? Yes, likely defined (maybe a no-op).
+- Then checks if `show is None or (manager_pyplot_show is not None and manager_pyplot_show != base_pyplot_show)` — likely False for Agg since show exists, etc. So no error.
+- Sets `rcParams['backend'] = rcParamsDefault['backend'] = newbackend`
+- Assigns `_backend_mod = backend_mod`
+- Updates globals' `__signature__`
+- `matplotlib.backends.backend = newbackend`
+- Calls `install_repl_displayhook()`
+  - If IPython not present, sets `_REPL_DISPLAYHOOK = PLAIN` and returns; no exception.
+- So function returns None.
+
+Agg is a safe guess: "agg" is a valid backend, non-interactive; switch_backend("agg") would succeed → returns None.
+
+Another possibility: `newbackend` could be `'template'`? But "agg" is common as default fallback.
+
+Given the sample output only shows `{"output": null}`, simplest predictable input is `newbackend = "agg"`.
+
+Thus input:
+
+```
+{
+    "self": {},
+    "args": {
+        "newbackend": "agg"
+    },
+    "kwargs": {}
+}
+```
+
+[THOUGHT]
+The function `switch_backend` returns `None` in successful execution. The output is `null`, meaning no exception raised and normal return. The simplest known backend that always works without a GUI is `'agg'`. Calling `switch_backend('agg')` would load the Agg backend, set rcParams, update the backend module, and complete the call, returning None. The rest of the input structure stays empty/default.
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "newbackend": "agg"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

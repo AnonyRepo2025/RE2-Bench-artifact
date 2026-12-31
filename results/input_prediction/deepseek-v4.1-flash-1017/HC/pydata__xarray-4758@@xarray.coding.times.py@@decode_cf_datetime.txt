@@ -1,0 +1,77 @@
+We know the output is an array of `numpy.datetime64` values: `1681-05-27T12:00:00.500000000` to `...16:00:00.500000000` at 1-hour intervals.
+
+The fact it's 1681 and works with pandas suggests the standard calendar but using cftime then converted back? Wait, 1681 is within pandas range (1678–2262), but could be just inside.
+
+The `+ .5 sec` fractional part is interesting.  
+
+Let's figure out how to decode.  
+
+_Steps_:  
+
+We want 12:00:00.5 as the result for the first element. That means:  
+decoded = ref_date + num_dates * unit_in_ns.  
+And the output is .5 sec after hour marks. So the base time probably already has .5 sec, or maybe the offset is from num_dates * something producing .5 sec.
+
+For example, if units = "hours since 1681-05-27 00:00:00.5"? Then num_dates[0] = 12 would give 12:00:00.5. Then next 13, 14, etc.  
+
+They gave 5 values: hours 12,13,14,15,16 with .5 sec.  
+
+How does pandas decode with .5 sec? It's in `ref_date` probably.
+
+Possible units: "hours since 1681-05-27 00:00:00.5"? That would put ref at .5 sec after midnight.
+
+Try: ref_date = "1681-05-27 00:00:00.5", units=hours, num_dates=[12,13,14,15,16]. Then we get exactly that sequence.
+
+Check: Does num_dates maybe not start at 0? Maybe start at 12? They gave num_dates as a 1D array? Probably list or numpy array.
+
+Given the structure asks only for num_dates, units, calendar.
+
+We also need calendar because cftime was called? Not necessarily: In decode_cf_datetime, if calendar in standard set and dates within range, it does pandas. Here dates = 1681, which is >= 1678, so within range; pandas returns numpy datetime64 directly. So calendar is None or "standard". The function sets calendar="standard" if None; so input calendar can be None.  
+
+They didn't specify use_cftime, so use_cftime is None (default).
+
+The output type: array of np.datetime64 with ns precision. That matches pandas path.
+
+Now num_dates: shape = (5,). Values: integer hours offset from ref. The simplest: num_dates = [12,13,14,15,16] , units = "hours since 1681-05-27 00:00:00.5".
+
+Wait, check if .5 sec would be represented correctly in pandas Timestamp: Yes, Timestamp supports fractional seconds.  
+
+Test: pd.Timestamp("1681-05-27 00:00:00.5") + pd.to_timedelta([12,13,14,15,16], unit='h') => 12:00:00.5, etc. Yes.
+
+But note: .5 sec is 500ms. But output shows .500000000 ns — looks right.
+
+Thus my guess:  
+num_dates = [12, 13, 14, 15, 16], units = "hours since 1681-05-27 00:00:00.5", calendar = None.
+
+But the num_dates could be np.array; but the structure just needs the value in JSON, so list is fine.
+
+Double-check possibility: .5 sec could come from num_dates being float? But _decode_datetime_with_pandas with dtype kind 'i' will convert to int64, but if it were float, it might keep float. But .5 hour = 1800 sec not 0.5 sec. .5 sec offset means not from num_dates, but from ref_date's .5 sec.
+
+Possibly calendar is "standard" explicitly? But default is None. Maybe they used None.
+
+They might pass calendar="standard" for clarity. Either works.
+
+Also output is exactly 5 elements; num_dates shape (5,).
+
+I'll choose calendar as "standard" since it's common in tests to pass it.
+
+Thus final input:
+
+num_dates = [12, 13, 14, 15, 16], units = "hours since 1681-05-27 00:00:00.5", calendar = "standard".
+
+But check 500ms vs .5 sec: same.
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "num_dates": [12, 13, 14, 15, 16],
+        "units": "hours since 1681-05-27 00:00:00.5"
+    },
+    "kwargs": {
+        "calendar": "standard"
+    }
+}
+```
+[/INPUT]

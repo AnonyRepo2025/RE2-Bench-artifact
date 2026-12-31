@@ -1,0 +1,85 @@
+[THOUGHT]
+1. `score_samples` is called with X = [[2, 1], [1, 1]], which is a 2x2 array (n_samples=2, n_features=2).
+2. Inside `score_samples`, `validate_data` is called with `reset=False`, so `n_features_in_` (which is 2) matches X's feature count → passes.
+3. Then `_score_samples` is called, which calls `check_is_fitted` (the estimator is fitted since `estimators_` exists), then returns `-self._compute_chunked_score_samples(X)`.
+4. Inside `_compute_chunked_score_samples`:
+   - n_samples = 2.
+   - `self._max_features` = 2, and X.shape[1] = 2 → equal → `subsample_features = False`.
+   - chunk_n_rows = get_chunk_n_rows(row_bytes=16 * 2 = 32, max_n_rows=2) → since max_n_rows=2 is small, chunk_n_rows will be 2 (can't exceed n_samples).
+   - slices = gen_batches(2, 2) → [(slice(0,2,None),)]
+   - scores = np.zeros(2)
+   - For the one batch: `scores[sl] = self._compute_score_samples(X[sl], False)`.
+5. Inside `_compute_score_samples`:
+   - n_samples (of this chunk) = 2
+   - depths = np.zeros(2)
+   - average_path_length_max_samples = _average_path_length([2]) → For n=2: formula `2*(H(n-1)) - 2*(n-1)/n` where H(1)=1 → `2*1 - 2*(1)/2 = 2 - 1 = 1.0`. So average_path_length_max_samples = 1.0.
+   - Then Parallel(...) computes tree depths for each tree in parallel, storing into depths.
+6. Computing depths for each tree:
+   
+   **Tree 0**: `_decision_path_lengths[0] = [1]`, `_average_path_length_per_tree[0] = [0.]`
+   - X has 2 samples: [2,1] and [1,1].
+   - ExtraTreeRegressor with max_depth=1. Decision path length for a leaf = number of nodes visited (in terms of depth). `_decision_path_lengths` = [1] means for leaf node (index 0), the depth is 1 (root is depth 0? Actually in IsolationForest, depth is node depth; with a single node, decision_path_length = 1). 
+   - With max_depth=1, a tree has at most 1 split → 2 leaves. But here `_decision_path_lengths = [1]` has length 1, meaning only one node (root leaf/no split)? Wait, tree 0 has [1] as decision path lengths → only one node → tree consists of just a root that's a leaf (max_depth=1 but maybe no split happened? Actually max_depth=1 allows one split, giving 2 leaves; but `_decision_path_lengths=[1]` with length 1 means there's only one leaf node). That means tree 0 has both samples falling into the same single leaf (root), with depth = 1 (node depth). So both samples get depth 1.0 from tree 0. Average path length for this leaf = [0.] → so for a leaf of size 2? Wait `_average_path_length_per_tree[0] = [0.]` means average path length adjustment = 0. Hmm, in sklearn's implementation: for each sample, depth contribution = decision_path_length + average_path_length_at_leaf - 1 (roughly). Actually the formula: for each leaf, depth = (decision path length of that leaf) + average_path_length([n_samples_in_leaf]) - 1 if n_samples_in_leaf > 1 else 0.
+   
+   Let me recall sklearn's `_parallel_compute_tree_depths`:
+   ```
+   for each sample in X:
+       node_indicator = tree.decision_path(X)
+       for leaf_id:
+           sample_idx = ...
+           depth = node_indicator.sum(axis=1)[sample_idx] - 1  # depth to leaf
+           if average_path_length_per_tree[leaf_id] is not None (leaf has >1 samples):
+               depth += average_path_length_per_tree[leaf_id] - 1
+   ```
+   Actually the code:
+   ```
+   def _parallel_compute_tree_depths(tree, X, features, decision_path_lengths, average_path_length_per_tree, depths, lock):
+       if features is not None:
+           X = X[:, features]
+       node_indicator = tree.decision_path(X)
+       leaves_index = tree.apply(X)
+       n_samples_leaf = tree.tree_.n_node_samples[leaves_index]
+       depths += (
+           np.ravel(node_indicator.sum(axis=1))
+           + _average_path_length(n_samples_leaf)
+           - 1.0
+       )
+   ```
+   But here `_average_path_length_per_tree[tree_idx]` is passed instead of computing `_average_path_length(n_samples_leaf)`. So:
+   
+   depths += node_indicator.sum(axis=1) + average_path_length_per_tree[leaves_index] - 1.0
+   
+   **Tree 0**: decision_path_lengths = [1] (single node). node_indicator.sum(axis=1) for each sample = 1 (visiting just the root). average_path_length_per_tree = [0.]. So for each sample: 1 + 0 - 1 = 0. So both samples get 0 depth from tree 0.
+   
+   **Tree 1**: decision_path_lengths = [1, 2, 2]. This tree has 3 nodes: root (index 0), and two leaves (index 1 and 2). depth for root = 1, leaves depth = 2. average_path_length_per_tree = [1., 0., 0.]. So leaf 1 and leaf 2 are singletons → average path length 0 for each. Root node average path length = 1.0 (n=2 → avg path length = 1.0).
+   - Sample [2,1]: goes to some leaf. node_indicator.sum = 2 (path length root→leaf = 2). leaves_index gives leaf id (1 or 2). average_path_length_per_tree[leaf_id] = 0 → 2 + 0 - 1 = 1.0 depth.
+   - Sample [1,1]: goes to the other leaf. Same → 2 + 0 - 1 = 1.0 depth.
+   
+   **Tree 2**: decision_path_lengths = [1]. average_path_length_per_tree = [0.]. Same as tree 0: depth contribution = 1 + 0 - 1 = 0 for both samples.
+   
+   Total depths for each sample: 0 + 1.0 + 0 = 1.0 (for both samples). So depths = [1.0, 1.0].
+   
+7. denominator = len(estimators_) * average_path_length_max_samples = 3 * 1.0 = 3.0.
+8. scores = 2 ** (-depths / denominator) = 2 ** (-1.0/3.0) = 2 ** (-0.3333...) ≈ 0.7937005259840998 for each sample.
+   So scores = [0.79370053, 0.79370053].
+9. Back in `_score_samples`: returns `-scores` = [-0.79370053, -0.79370053].
+10. Back in `score_samples`: returns that array.
+
+So output is array([-0.79370053, -0.79370053]) approximately.
+
+Let me verify the depth computation once more for Tree 1. Both samples have depth 1.0. Actually wait: node_indicator.sum(axis=1) counts number of nodes in the path including the leaf. Root→leaf has 2 nodes, so sum=2. Yes 2 + 0 - 1 = 1.
+
+And tree 0 and 2: single node, sum=1, avg_path_length=0 → 1+0-1=0. Correct.
+
+So depths = [1, 1]. scores = 2^(-1/3) ≈ 0.7937005259840998. Negated: -0.7937005259840998.
+
+Output: array([-0.79370053, -0.79370053])
+[/THOUGHT]
+
+[OUTPUT]
+```
+{
+    "output": "array([-0.79370053, -0.79370053])"
+}
+```
+[/OUTPUT]

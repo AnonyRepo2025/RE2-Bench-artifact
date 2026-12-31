@@ -1,0 +1,48 @@
+[THOUGHT]
+The function to invert is `loads` from `django.core.signing`:
+```python
+def loads(s, key=None, salt='django.core.signing', serializer=JSONSerializer, max_age=None, fallback_keys=None):
+    return TimestampSigner(key=key, salt=salt, fallback_keys=fallback_keys).unsign_object(s, serializer=serializer, max_age=max_age)
+```
+
+The expected output is:
+```json
+{
+    "a": "dictionary"
+}
+```
+
+Step-by-step simulation:
+1. `loads` takes a signed string `s` and calls `TimestampSigner(...).unsign_object(s, serializer=JSONSerializer, max_age=max_age)`.
+2. `unsign_object` first unsigns `s` using `TimestampSigner.unsign(s)`.
+   - `s` is formatted as `<base64d>:<timestamp>:<signature>`.
+   - `super().unsign(s)` splits `s` by `:` from the right to separate `<base64d>:<timestamp>` from `<signature>`, and verifies the HMAC-SHA256 signature using `self.key` (or `settings.SECRET_KEY`).
+   - `TimestampSigner.unsign` then splits `<base64d>:<timestamp>` by `:` from the right, decoding `<timestamp>` from base62, and checks `max_age` (which is `None` here, so no age expiration is enforced).
+   - It returns `<base64d>`.
+3. In `unsign_object`:
+   - Checks if `<base64d>` starts with `.` (compression flag). For small payloads like `{"a": "dictionary"}` (18 bytes), zlib compression does not save space (`len(compressed) >= len(data) - 1`), so compression flag `.` is not present.
+   - `b64_decode` decodes `<base64d>` from URL-safe base64.
+   - The decoded bytes are passed to `JSONSerializer().loads(data)`, which runs `json.loads(data.decode('latin-1'))`.
+4. For `json.loads` to return `{"a": "dictionary"}`, the payload must be `{"a":"dictionary"}` (compact separators `(',', ':')`).
+5. Encoding `b'{"a":"dictionary"}'` to URL-safe base64 without padding:
+   - Chunk 1: `b'{"a'` -> `'eyJh'`
+   - Chunk 2: `b'":"'` -> `'Ijoi'`
+   - Chunk 3: `b'dic'` -> `'ZGlj'`
+   - Chunk 4: `b'tio'` -> `'dGlv'`
+   - Chunk 5: `b'nar'` -> `'bmFy'`
+   - Chunk 6: `b'y"}'` -> `'eSJ9'`
+   - Combined: `'eyJhIjoiZGljdGlvbmFyeSJ9'`.
+6. Together with the base62 timestamp and HMAC-SHA256 signature, `s` is `<data>:<timestamp>:<signature>`.
+7. `loads` was called as `loads(s)` with `s` as a positional argument, so `args` contains `"s"` and `kwargs` is `{}`.
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "args": {
+        "s": "eyJhIjoiZGljdGlvbmFyeSJ9:1q2w3e:UZfd2ElLwh22a4eqT4T2I0j4pE8Yabcdefghijklm"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

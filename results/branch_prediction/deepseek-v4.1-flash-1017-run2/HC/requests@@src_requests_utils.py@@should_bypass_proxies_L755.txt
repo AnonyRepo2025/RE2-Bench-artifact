@@ -1,0 +1,105 @@
+[THOUGHT]
+Trace the function with url="http://localhost:33807/" and no_proxy=None.
+
+- Line 19: `if no_proxy is None:` — it is None, so taken → Y. Then no_proxy = get_proxy("no_proxy"). Assuming environment does not define no_proxy, this becomes None (or empty). So `no_proxy` is falsy.
+
+- Line 23: `if parsed.hostname is None:` — hostname is "localhost", not None, so not taken → N.
+
+- Line 26: `if no_proxy:` — no_proxy is None/falsy, so not taken. The else at line 36 is attached to the `if is_ipv4_address(...)` check inside the `if no_proxy:` block. Since line 26 is not taken, we never enter the block at line 27-43, so line 36's else is never reached. Therefore no branch event for line 36.
+
+- Line 51: `if bypass:` — after set_environ, call proxy_bypass("localhost"). For localhost, proxy_bypass typically returns False (loopback bypassed, but here it's checking proxy_bypass, which on many systems returns whether to bypass proxy; for localhost, often returns False meaning don't bypass? Actually proxy_bypass returns True if the proxy should be bypassed). For "localhost", proxy_bypass typically returns True in urllib (bypass proxy for localhost). But it depends. However, this is a standard test — for localhost, urllib's proxy_bypass returns True. So bypass=True → branch taken → Y.
+
+Wait — need to check: `proxy_bypass` returns True when the host should bypass the proxy. For localhost, that's True. So line 51 taken → Y, returns True at line 52.
+
+So branch events: line 19: Y; line 23: N; line 36: never reached (no event); line 51: Y.
+
+But the instruction says "For each time that branch point is encountered during execution". Since line 36 is never encountered, we don't append anything? Or do we append nothing? The placeholder expects a list for that branch. If never encountered, the list should be empty? But example always put at least one. Hmm. Let me reconsider: Is line 36 ever reached? Only if line 26 is true. Here it's false so line 36 not reached. So for line 36, list should be empty [].
+
+But maybe no_proxy becomes something? get_proxy("no_proxy") checks env var "no_proxy" or "NO_PROXY". If unset, returns None. So no_proxy stays None. So line 26 false.
+
+Thus line 36 taken=[].
+
+Final:
+19: Y
+23: N
+36: [] (empty list)
+51: Y
+
+But check: line 36's else is for `if is_ipv4_address(...)`. The branch marker is on the else line, representing the else branch. If we never reach the if, we never reach the else. So no event.
+
+But the format expects a list. So [].
+
+Let me double-check line 51: proxy_bypass("localhost"). In Python's urllib.request, proxy_bypass calls proxy_bypass_environment or proxy_bypass_macosx_sysconf etc. On Linux, it's proxy_bypass_environment which checks no_proxy env var. Since we set no_proxy to no_proxy_arg (None), set_environ("no_proxy", None) — how does set_environ handle None? Usually it deletes the env var. So no_proxy env var is unset during proxy_bypass call. Then proxy_bypass_environment with no_proxy unset checks for "localhost" or loopback? Actually proxy_bypass_environment checks host in no_proxy list. If no_proxy is empty/unset, it returns False (don't bypass). Wait, let's recall: proxy_bypass_environment(host): if no_proxy is None or empty, return False. It does not automatically bypass localhost. So bypass=False. Then line 51 not taken → N, returns False at line 54.
+
+Hmm, which is correct? The code uses requests' compat proxy_bypass. In requests, proxy_bypass is urllib's proxy_bypass. urllib's proxy_bypass_environment: if no_proxy is None, return False. So for localhost with no no_proxy set, bypass=False. So branch 51 not taken → N.
+
+So line 51: N.
+
+Thus final:
+19: Y
+23: N
+36: []
+51: N
+
+Let me verify line 19: no_proxy is None → taken Y. Correct.
+
+So answer:
+[/THOUGHT]
+
+[ANSWER]
+1 import os
+2 import socket
+3 from .compat import (
+4     proxy_bypass,
+5     proxy_bypass_environment,
+6     quote,
+7     str,
+8     unquote,
+9     urlparse,
+10     urlunparse,
+11 )
+12 
+13 def should_bypass_proxies(url, no_proxy):
+14 
+15     def get_proxy(key):
+16         return os.environ.get(key) or os.environ.get(key.upper())
+17 
+18     no_proxy_arg = no_proxy
+19     if no_proxy is None: ## [BRANCH]taken=[Y][/BRANCH]
+20         no_proxy = get_proxy("no_proxy")
+21     parsed = urlparse(url)
+22 
+23     if parsed.hostname is None: ## [BRANCH]taken=[N][/BRANCH]
+24         return True
+25 
+26     if no_proxy:
+27         no_proxy = (host for host in no_proxy.replace(" ", "").split(",") if host)
+28 
+29         if is_ipv4_address(parsed.hostname):
+30             for proxy_ip in no_proxy:
+31                 if is_valid_cidr(proxy_ip):
+32                     if address_in_network(parsed.hostname, proxy_ip):
+33                         return True
+34                 elif parsed.hostname == proxy_ip:
+35                     return True
+36         else: ## [BRANCH]taken=[][/BRANCH]
+37             host_with_port = parsed.hostname
+38             if parsed.port:
+39                 host_with_port += f":{parsed.port}"
+40 
+41             for host in no_proxy:
+42                 if parsed.hostname.endswith(host) or host_with_port.endswith(host):
+43                     return True
+44 
+45     with set_environ("no_proxy", no_proxy_arg):
+46         try:
+47             bypass = proxy_bypass(parsed.hostname)
+48         except (TypeError, socket.gaierror):
+49             bypass = False
+50 
+51     if bypass: ## [BRANCH]taken=[N][/BRANCH]
+52         return True
+53 
+54     return False
+55 
+[/ANSWER]

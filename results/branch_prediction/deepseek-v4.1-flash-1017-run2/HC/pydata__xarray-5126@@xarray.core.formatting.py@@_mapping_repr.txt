@@ -1,0 +1,108 @@
+[THOUGHT]
+The function `_mapping_repr` is called with:
+- mapping = {"foo": "bar"} (non-empty, len = 1)
+- title = "Attributes"
+- summarizer = {} (a callable object passed, doesn't matter for branching)
+- expand_option_name = "display_expand_attrs"
+- col_width not provided → None
+- max_rows not provided → None
+
+Trace:
+1. Line 43: `if col_width is None:` → True → taken = Y
+2. Line 45: `if max_rows is None:` → True → taken = Y (max_rows = OPTIONS["display_max_rows"], default likely 12)
+3. Line 48: `if mapping:` → non-empty dict → True → taken = Y
+4. Line 50: `if not _get_boolean_with_default(expand_option_name, default=True):` → For "display_expand_attrs", default is likely False in xarray OPTIONS (attrs are collapsed by default). So `_get_boolean_with_default` returns False → `not False` = True → taken = Y. So summary gets length appended.
+   Wait — but then `elif len_mapping > max_rows:` is checked only if the first condition is False. Since first is True, elif is not evaluated? No — the `elif` is part of the same if/elif chain, so if the first `if` at line 50 is True, we skip the elif at line 52 entirely. So line 52 is NOT encountered.
+   
+   Hmm, but the branch markers are on line 50 and line 52. Line 52's elif is only reached if line 50's condition is False. In this case line 50 is True → line 52 is not evaluated at all.
+
+   So line 50: taken = Y (condition true), line 52: not encountered (empty list or just skip).
+   
+   But careful — the instructions say "For each time that branch point is encountered during execution". If the elif is never reached, we should not append anything for that branch. But typically these benchmarks expect an empty list or just skip. Let me re-read: "Replace ?? with a list (e.g., ['Y', 'N', ...])." So if not encountered, the list would be empty: [].
+
+   However, I should double-check `_get_boolean_with_default`. In xarray, OPTIONS["display_expand_attrs"] default is False (attrs are collapsed). So `_get_boolean_with_default("display_expand_attrs", default=True)` returns the option value, which defaults to False. So `not False` = True. Yes, line 50 taken = Y.
+
+   Actually wait — `_get_boolean_with_default(expand_option_name, default=True)` — if the option doesn't exist, default True. But it does exist, and its value is False. So returns False. `not False` = True. So we enter the branch at line 51: summary = [f"{summary[0]} ({len_mapping})"]. Line 52 elif skipped.
+
+5. So line 52: not encountered → empty list [].
+
+Let me verify: if line 50 branch is taken, we don't evaluate line 52 at all. So for line 52's branch marker, the list is empty.
+
+Final:
+- line 43: ['Y']
+- line 45: ['Y']
+- line 48: ['Y']
+- line 50: ['Y']
+- line 52: [] (not encountered)
+
+Wait, but some benchmark formats require at least one entry if the point is in the code. Since it's an elif, it's only reached if the if is false. The instructions say "For each time that branch point is encountered during execution". Since it's not encountered, the list should be empty. I'll put [].
+[/THOUGHT]
+
+[ANSWER]
+1 import contextlib
+2 import functools
+3 from datetime import datetime, timedelta
+4 from itertools import chain, zip_longest
+5 from typing import Hashable
+6 import numpy as np
+7 import pandas as pd
+8 from pandas.errors import OutOfBoundsDatetime
+9 from .duck_array_ops import array_equiv
+10 from .options import OPTIONS, _get_boolean_with_default
+11 from .pycompat import dask_array_type, sparse_array_type
+12 from .utils import is_duck_array
+13 import sparse
+14 from .variable import IndexVariable
+15 
+16 _KNOWN_TYPE_REPRS = {np.ndarray: "np.ndarray"}
+17 EMPTY_REPR = "    *empty*"
+18 data_vars_repr = functools.partial(
+19     _mapping_repr,
+20     title="Data variables",
+21     summarizer=summarize_datavar,
+22     expand_option_name="display_expand_data_vars",
+23 )
+24 attrs_repr = functools.partial(
+25     _mapping_repr,
+26     title="Attributes",
+27     summarizer=summarize_attr,
+28     expand_option_name="display_expand_attrs",
+29 )
+30 diff_coords_repr = functools.partial(
+31     _diff_mapping_repr, title="Coordinates", summarizer=summarize_coord
+32 )
+33 diff_data_vars_repr = functools.partial(
+34     _diff_mapping_repr, title="Data variables", summarizer=summarize_datavar
+35 )
+36 diff_attrs_repr = functools.partial(
+37     _diff_mapping_repr, title="Attributes", summarizer=summarize_attr
+38 )
+39 
+40 def _mapping_repr(
+41     mapping, title, summarizer, expand_option_name, col_width=None, max_rows=None
+42 ):
+43     if col_width is None: ## [BRANCH]taken=['Y'][/BRANCH]
+44         col_width = _calculate_col_width(mapping)
+45     if max_rows is None: ## [BRANCH]taken=['Y'][/BRANCH]
+46         max_rows = OPTIONS["display_max_rows"]
+47     summary = [f"{title}:"]
+48     if mapping: ## [BRANCH]taken=['Y'][/BRANCH]
+49         len_mapping = len(mapping)
+50         if not _get_boolean_with_default(expand_option_name, default=True): ## [BRANCH]taken=['Y'][/BRANCH]
+51             summary = [f"{summary[0]} ({len_mapping})"]
+52         elif len_mapping > max_rows: ## [BRANCH]taken=[][/BRANCH]
+53             summary = [f"{summary[0]} ({max_rows}/{len_mapping})"]
+54             first_rows = max_rows // 2 + max_rows % 2
+55             items = list(mapping.items())
+56             summary += [summarizer(k, v, col_width) for k, v in items[:first_rows]]
+57             if max_rows > 1:
+58                 last_rows = max_rows // 2
+59                 summary += [pretty_print("    ...", col_width) + " ..."]
+60                 summary += [summarizer(k, v, col_width) for k, v in items[-last_rows:]]
+61         else:
+62             summary += [summarizer(k, v, col_width) for k, v in mapping.items()]
+63     else:
+64         summary += [EMPTY_REPR]
+65     return "\n".join(summary)
+66 
+[/ANSWER]

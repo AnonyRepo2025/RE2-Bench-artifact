@@ -1,0 +1,192 @@
+[THOUGHT]
+For `expr = 1/(a - b)`, `fraction(expr)` gives `n = 1`, `d = a - b`. After expansion, `d` remains the unevaluated sum `a - b`.
+
+The `while True` loop executes once:
+- `Add.make_args(d)` yields `a` and `-b`, so `m = [a, -b]`.
+- The inner `Mul.make_args(m)` loop processes each term. For the first term, `i = a`; for the second, `i = -b`.
+- No terms satisfy `ispow2`, so `p2 = []` and `other` contains the term.
+- `collected` has one entry keyed by `()`, producing `rterms = [(1, a - b)]`.
+- Thus `i` in the list comprehension is `()`, then `j` is `[a, -b]`; the resulting `rterms` is `[(1, a - b)]`.
+- `nrad = 1 - 1 = 0`, so the loop breaks immediately.
+
+[/THOUGHT]
+[ANSWER]
+1 from __future__ import print_function, division
+2 from collections import defaultdict
+3 from sympy import SYMPY_DEBUG
+4 from sympy.core.evaluate import global_evaluate
+5 from sympy.core.compatibility import iterable, ordered, default_sort_key
+6 from sympy.core import expand_power_base, sympify, Add, S, Mul, Derivative, Pow, symbols, expand_mul
+7 from sympy.core.numbers import Rational
+8 from sympy.core.exprtools import Factors, gcd_terms
+9 from sympy.core.mul import _keep_coeff, _unevaluated_Mul
+10 from sympy.core.function import _mexpand
+11 from sympy.core.add import _unevaluated_Add
+12 from sympy.functions import exp, sqrt, log
+13 from sympy.polys import gcd
+14 from sympy.simplify.sqrtdenest import sqrtdenest
+15 from sympy.simplify.simplify import signsimp
+16 from sympy.simplify.simplify import nsimplify
+17 from sympy.simplify.powsimp import powsimp, powdenest
+18 
+19 expand_numer = numer_expand
+20 expand_denom = denom_expand
+21 expand_fraction = fraction_expand
+22 
+23 def radsimp(expr, symbolic=True, max_terms=4):
+24     from sympy.simplify.simplify import signsimp
+25 
+26     syms = symbols("a:d A:D")
+27     def _num(rterms):
+28 
+29         a, b, c, d, A, B, C, D = syms
+30         if len(rterms) == 2:
+31             reps = dict(list(zip([A, a, B, b], [j for i in rterms for j in i])))## [STATE]i=[(A,a),(B,b)][/STATE] [STATE]Mul.make_args(m)=??[/STATE]
+32             return (
+33             sqrt(A)*a - sqrt(B)*b).xreplace(reps)
+34         if len(rterms) == 3:
+35             reps = dict(list(zip([A, a, B, b, C, c], [j for i in rterms for j in i])))
+36             return (
+37             (sqrt(A)*a + sqrt(B)*b - sqrt(C)*c)*(2*sqrt(A)*sqrt(B)*a*b - A*a**2 -
+38             B*b**2 + C*c**2)).xreplace(reps)
+39         elif len(rterms) == 4:
+40             reps = dict(list(zip([A, a, B, b, C, c, D, d], [j for i in rterms for j in i])))
+41             return ((sqrt(A)*a + sqrt(B)*b - sqrt(C)*c - sqrt(D)*d)*(2*sqrt(A)*sqrt(B)*sqrt(C)*sqrt(D)*a*b*c*d + A**2*a**4 -
+42                 2*A*B*a**2*b**2 - 2*A*C*a**2*c**2 - 2*A*D*a**2*d**2 + B**2*b**4 -
+43                 2*B*C*b**2*c**2 - 2*B*D*b**2*d**2 + C**2*c**4 - 2*C*D*c**2*d**2 +
+44                 D**2*d**4)).xreplace(reps)
+45         elif len(rterms) == 1:
+46             return sqrt(rterms[0][0])
+47         else:
+48             raise NotImplementedError
+49 
+50     def ispow2(d, log2=False):
+51         if not d.is_Pow:
+52             return False
+53         e = d.exp
+54         if e.is_Rational and e.q == 2 or symbolic and denom(e) == 2:
+55             return True
+56         if log2:
+57             q = 1
+58             if e.is_Rational:
+59                 q = e.q
+60             elif symbolic:
+61                 d = denom(e)
+62                 if d.is_Integer:
+63                     q = d
+64             if q != 1 and log(q, 2).is_Integer:
+65                 return True
+66         return False
+67 
+68     def handle(expr):
+69 
+70         from sympy.simplify.simplify import nsimplify
+71 
+72         n, d = fraction(expr)
+73 
+74         if expr.is_Atom or (d.is_Atom and n.is_Atom):
+75             return expr
+76         elif not n.is_Atom:
+77             n = n.func(*[handle(a) for a in n.args])
+78             return _unevaluated_Mul(n, handle(1/d))
+79         elif n is not S.One:
+80             return _unevaluated_Mul(n, handle(1/d))
+81         elif d.is_Mul:
+82             return _unevaluated_Mul(*[handle(1/d) for d in d.args])
+83 
+84         if not symbolic and d.free_symbols:
+85             return expr
+86 
+87         if ispow2(d):
+88             d2 = sqrtdenest(sqrt(d.base))**numer(d.exp)
+89             if d2 != d:
+90                 return handle(1/d2)
+91         elif d.is_Pow and (d.exp.is_integer or d.base.is_positive):
+92 
+93             return handle(1/d.base)**d.exp
+94 
+95         if not (d.is_Add or ispow2(d)):
+96             return 1/d.func(*[handle(a) for a in d.args])
+97 
+98         keep = True
+99 
+100         d = _mexpand(d)
+101 
+102         if d.is_Atom:
+103             return 1/d
+104 
+105         if d.is_number:
+106             _d = nsimplify(d)
+107             if _d.is_Number and _d.equals(d):
+108                 return 1/_d
+109 
+110         while True:
+111 
+112             collected = defaultdict(list)
+113             for m in Add.make_args(d):## [STATE]m=[a,-b][/STATE] [STATE]Add.make_args(d):  # d might have become non-Add=[a,-b][/STATE]
+114                 p2 = []
+115                 other = []
+116                 for i in Mul.make_args(m):
+117                     if ispow2(i, log2=True):
+118                         p2.append(i.base if i.exp is S.Half else i.base**(2*i.exp))
+119                     elif i is S.ImaginaryUnit:
+120                         p2.append(S.NegativeOne)
+121                     else:
+122                         other.append(i)
+123                 collected[tuple(ordered(p2))].append(Mul(*other))
+124             rterms = list(ordered(list(collected.items())))
+125             rterms = [(Mul(*i), Add(*j)) for i, j in rterms]## [STATE]i=[()], [()][/STATE] [STATE]j=[[a,-b]], [[a,-b]][/STATE] [STATE]rterms=[(1,a-b)][/STATE]
+126             nrad = len(rterms) - (1 if rterms[0][0] is S.One else 0)
+127             if nrad < 1:
+128                 break
+129             elif nrad > max_terms:
+130 
+131                 keep = False
+132                 break
+133             if len(rterms) > 4:
+134 
+135                 if all([x.is_Integer and (y**2).is_Rational for x, y in rterms]):
+136                     nd, d = rad_rationalize(S.One, Add._from_args(
+137                         [sqrt(x)*y for x, y in rterms]))
+138                     n *= nd
+139                 else:
+140 
+141                     keep = False
+142                 break
+143             from sympy.simplify.powsimp import powsimp, powdenest
+144 
+145             num = powsimp(_num(rterms))
+146             n *= num
+147             d *= num
+148             d = powdenest(_mexpand(d), force=symbolic)
+149             if d.is_Atom:
+150                 break
+151 
+152         if not keep:
+153             return expr
+154         return _unevaluated_Mul(n, 1/d)
+155 
+156     coeff, expr = expr.as_coeff_Add()
+157     expr = expr.normal()
+158     old = fraction(expr)
+159     n, d = fraction(handle(expr))
+160     if old != (n, d):
+161         if not d.is_Atom:
+162             was = (n, d)
+163             n = signsimp(n, evaluate=False)
+164             d = signsimp(d, evaluate=False)
+165             u = Factors(_unevaluated_Mul(n, 1/d))
+166             u = _unevaluated_Mul(*[k**v for k, v in u.factors.items()])
+167             n, d = fraction(u)
+168             if old == (n, d):
+169                 n, d = was
+170         n = expand_mul(n)
+171         if d.is_Number or d.is_Add:
+172             n2, d2 = fraction(gcd_terms(_unevaluated_Mul(n, 1/d)))
+173             if d2.is_Number or (d2.count_ops() <= d.count_ops()):
+174                 n, d = [signsimp(i) for i in (n2, d2)]
+175                 if n.is_Mul and n.args[0].is_Number:
+176                     n = n.func(*n.args)
+177 
+178     return coeff + _unevaluated_Mul(n, 1/d)
+[/ANSWER]

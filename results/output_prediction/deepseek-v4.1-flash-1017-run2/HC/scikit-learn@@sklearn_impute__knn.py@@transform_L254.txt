@@ -1,0 +1,158 @@
+Let’s go step by step.
+
+We have `X` being the same as `_fit_X` for this example, with NaN values at certain positions.
+
+**1. `check_is_fitted(self)`**  
+The model is fitted because `_fit_X`, `_mask_fit_X`, `_valid_mask`, and `indicator_` are present. So it passes.
+
+**2. Missing values check and validation**  
+`missing_values` is `np.nan` → `is_scalar_nan` returns True → `ensure_all_finite='allow-nan'`.
+
+`validate_data` will check X shape consistent with `n_features_in_=5`, doesn’t change values (copy=True so copy happens).
+
+**3. Mask and masks from fit**  
+`mask` = `_get_mask(X, np.nan)`:
+Row 0: [True, False, False, True, False]  
+Row 1: [False, True, False, True, False]  
+Row 2: [False, False, True, True, False]  
+Row 3: [False, False, False, True, False]  
+
+`mask_fit_X` same as above.
+
+`valid_mask` from input: [True, True, True, False, True] — means column index 3 is invalid (all NaN in fit data), so we won’t impute that.
+
+**4. Indicator transform**  
+`self.add_indicator=True` and `indicator_` exists → `X_indicator` = indicator_.transform(X). It will yield columns for features that had missing values in fit, which are columns 0, 1, 2 (and maybe 3 if fit had missing, but column 3 is all NaN in fit so indicator_ from fit wouldn’t include it? Actually MissingIndicator with default features='missing-only' would only include features that had missing in fit). Let's check:
+
+In fit data, missing per column:  
+col0: True (row 0) → has missing  
+col1: True (row 1) → has missing  
+col2: True (row 2) → has missing  
+col3: True (all rows) → has missing in fit  
+col4: no missing.
+
+So MissingIndicator will include col0, col1, col2, col3 → 4 indicator columns. But in transform, column 3 is all NaN in X as well? Yes, all NaN in X → True for col3 for all rows. So indicator transform will give:
+
+Row0: [True, False, False, True]  
+Row1: [False, True, False, True]  
+Row2: [False, False, True, True]  
+Row3: [False, False, False, True]
+
+So X_indicator is shape (4,4).
+
+But later `valid_mask` excludes col3 from imputation; but indicator_ is still computed for col3? yes, because indicator_ was fit previously based on fit data missing values (includes col3 since all NaN → but wait, missing-only means features that have missing values in fit; col3 always NaN in fit → indeed has missing → indicator includes it).
+
+**5. Check if mask has any True in valid_mask columns**  
+Valid columns indices = 0,1,2,4. mask[:, valid_mask] → col 0,1,2,4 of mask:  
+Row0: [True, False, False, False] → any True? yes  
+Row1: [False, True, False, False] → yes  
+Row2: [False, False, True, False] → yes  
+Row3: [False, False, False, False] → no
+
+So `row_missing_idx = [0,1,2]`. Row 3 has no missing in valid columns → not imputed.
+
+**6. Distance computation and chunk processing**  
+`dist_idx_map` length = 4 (n_rows in X).  
+`dist_idx_map[row_missing_idx] = arange(3)` → row0→0, row1→1, row2→2, row3 remains 0 (but row3 not used).
+
+`non_missing_fix_X` = ~mask_fit_X:  
+Row0: [F,T,T,F,T]  
+Row1: [T,F,T,F,T]  
+Row2: [T,T,F,F,T]  
+Row3: [T,T,T,F,T]
+
+`pairwise_distances_chunked` between X[row_missing_idx] (rows 0,1,2) and _fit_X (all 4 rows), metric nan_euclidean (which ignores NaN in distance? actually nan_euclidean computes distance over features where both are present).
+
+dist_chunk shape will be (3,4) for the first (and only) chunk since small.
+
+Let’s compute just enough to know imputation: but this example is identical to fit data, so imputation will use same data:  
+For each missing value in (row0,1,2) for valid columns (0,1,2,4), we find donors among fit data rows where that col is not NaN.
+
+**Column 0**: missing in row0 only (among row_missing).  
+potential_donors_idx for col0: rows where non_missing_fix_X[:,0] is True: rows 1,2,3 (0-index).  
+receivers_idx = [0].  
+dist_subset = distance from row0 to rows 1,2,3 in col0: using nan_euclidean full feature vector:
+
+Row0: [nan,1,5,nan,1]  
+Row1: [2,nan,1,nan,2] → distance: features present in both: feature1(1 vs nan → skip), feature2(5 vs 1 → (5-1)^2=16), feature4(1 vs 2 →1), total=17 → sqrt? Actually nan_euclidean formula: sum of squared diffs over present features, then scale by total features / present features, then sqrt. Let’s check sklearn: it computes mean of squared diffs * n_features? But not needed; for weights uniform, we just pick nearest n_neighbors by distance.
+
+But let’s see: distance(row0, row1): present features: f1? row0 f1=1, row1 f1=nan → not both present. f2: 5 vs 1 diff^2=16; f4:1 vs 2 diff^2=1; total=17 over 2 features; scaled by 5/2=2.5 → 17*2.5=42.5, sqrt≈6.52.
+
+Row2: [6,3,nan,nan,3]: present f0? row0 nan, skip; f1:1 vs3 diff^2=4; f2:5 vs nan skip; f4:1 vs3 diff^2=4; total=8 over 2 features; scale 5/2=2.5 → 20, sqrt≈4.47.
+
+Row3: [1,2,9,nan,4]: f0:nan skip; f1:1 vs2 diff^2=1; f2:5 vs9 diff^2=16; f4:1 vs4 diff^2=9; total=26 over 3 features; scale 5/3≈1.6667 → 43.33, sqrt≈6.58.
+
+So distances: row1=6.52, row2=4.47, row3=6.58. Nearest n_neighbors=min(5,3)=3 → all 3 donors.
+
+`donors_idx` top 3: all rows. Then donors_dist = all distances. Weights uniform → all 1. donors values for col0 from potential_donors: row1=2, row2=6, row3=1 → average=(2+6+1)/3=3.0 → imputed value for row0 col0=3.0.
+
+**Column1**: missing in row1. Potential donors: rows 0,2,3.
+
+Distances from row1 to all fit rows (but subset to donors):
+
+row1: [2,nan,1,nan,2]  
+to row0: [nan,1,5,nan,1] present f2:1vs5 diff^2=16, f4:2vs1 diff^2=1 → 17/(2)*2.5=42.5 sqrt=6.52  
+to row2: [6,3,nan,nan,3] present f0:2vs6 diff^2=16, f4:2vs3 diff^2=1 →17/2*2.5=42.5 sqrt=6.52  
+to row3: [1,2,9,nan,4] present f0:2vs1 diff^2=1, f2:1vs9 diff^2=64, f4:2vs4 diff^2=4 → total=69 over 3 features scale 5/3=1.6667 → 115, sqrt≈10.72
+
+Nearest donors: row0=6.52, row2=6.52, row3=10.72 → all 3. Average col1 donors values: row0 col1=1, row2 col1=3, row3 col1=2 → (1+3+2)/3=2.0.
+
+**Column2**: missing in row2. Potential donors: rows 0,1,3.
+
+distances from row2 to donors:
+
+row2: [6,3,nan,nan,3]  
+to row0: [nan,1,5,nan,1]: present f1:3vs1 diff^2=4, f4:3vs1 diff^2=4 →8/2*2.5=20 sqrt=4.47  
+to row1: [2,nan,1,nan,2]: present f0:6vs2 diff^2=16, f4:3vs2 diff^2=1 →17/2*2.5=42.5 sqrt=6.52  
+to row3: [1,2,9,nan,4]: present f0:6vs1 diff^2=25, f1:3vs2 diff^2=1, f4:3vs4 diff^2=1 →27/3*1.6667=45, sqrt≈6.71
+
+Nearest: row0=4.47, row1=6.52, row3=6.71 → all 3. Average col2 donors: row0=5, row1=1, row3=9 → (5+1+9)/3=5.0.
+
+**Column4** valid but no missing in valid columns? Actually col4 is valid (valid_mask True). Check mask for col4: all False → no missing in col4. So we skip.
+
+**Row3**: no missing in valid cols → no change.
+
+Col3 is invalid → ignored.
+
+So X after impute:
+
+Row0: [3.0,1,5,nan,1] (col0 imputed=3.0)  
+Row1: [2,2.0,1,nan,2] (col1 imputed=2.0)  
+Row2: [6,3,5.0,nan,3] (col2 imputed=5.0)  
+Row3: [1,2,9,nan,4] (unchanged)
+
+**7. Concatenate indicator**  
+keep_empty_features=False → Xc = X[:, valid_mask] = columns 0,1,2,4 → shape (4,4).
+
+X_indicator shape (4,4) computed earlier.
+
+`_concatenate_indicator` → add_indicator True → hstack → final shape (4,8).
+
+So final output is array:
+
+```
+[[3.0, 1.0, 5.0, 1.0, 1.0, 0.0, 0.0, 1.0],
+ [2.0, 2.0, 1.0, 2.0, 0.0, 1.0, 0.0, 1.0],
+ [6.0, 3.0, 5.0, 3.0, 0.0, 0.0, 1.0, 1.0],
+ [1.0, 2.0, 9.0, 4.0, 0.0, 0.0, 0.0, 1.0]]
+```
+
+But indicator dtype could be bool. Anyway:
+
+Columns: first 4 imputed data (col0-2,4), last 4 indicator (0,1,2,3 missing in fit).
+
+Wait: indicator col3 indicates feature 3 missing? fit had missing in feature 3 for all rows, so in X_indicator, col3 will be True for all rows (since missing in original X for all rows). Yes: Row0..3: feature 3 was NaN in fit → in X also NaN → indicator True for all.
+
+Thus last column is all 1/True.
+
+So final output will be an array with values above.
+
+Since return type is np.ndarray, just represent as list of lists.
+
+[OUTPUT]
+```
+{
+    "output": [[3.0, 1.0, 5.0, 1.0, 1.0, 0.0, 0.0, 1.0], [2.0, 2.0, 1.0, 2.0, 0.0, 1.0, 0.0, 1.0], [6.0, 3.0, 5.0, 3.0, 0.0, 0.0, 1.0, 1.0], [1.0, 2.0, 9.0, 4.0, 0.0, 0.0, 0.0, 1.0]]
+}
+```
+[/OUTPUT]

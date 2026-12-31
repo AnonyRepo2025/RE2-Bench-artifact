@@ -1,0 +1,129 @@
+We know the function `_check_w_h` returns `(W, H)`.  
+The output is:
+
+```
+[
+  [[1,1],[1,1]],
+  [[1,1],[1,1]]
+]
+```
+
+This means `W` is a 2×2 array of ones and `H` is a 2×2 array of ones.
+
+Since `update_H=True` by default when fitting NMF, and `init != 'custom'`,  
+the code path is:
+
+```
+if W is not None or H is not None:
+    warn...
+if self._n_components == 'auto':
+    self._n_components = X.shape[1]
+W, H = _initialize_nmf(X, self._n_components, init=self.init, random_state=...)
+```
+
+But we want exactly ones in W and H. With `_initialize_nmf`, if init='random', it uses random values scaled by sqrt(mean/n_components), not exactly ones. The only way to always get ones is custom initialization with `W` and `H` already provided, but that path says "if init == 'custom' and update_H".
+
+But if `update_H=False`, the code path ignores `W` (warns), checks `H`, uses it, and sets `W` depending on solver:
+
+- solver='mu': W = full with sqrt(X.mean()/n_components)
+- else: W = zeros  
+
+But output W is ones, not zeros or full constant except if sqrt(X.mean()/n_components) == 1.
+
+For mu solver case: If X.mean() == n_components, sqrt(X.mean()/n_components) = 1 → W filled with ones, H provided must be ones.
+
+So maybe update_H=False, solver='mu', n_components=2, X.mean()=2, H given as ones.
+
+H is given in args in that case. H shape = (n_components, n_features) = (2, 2) — n_features=2. X has same n_features=2.
+
+X.mean()=2 means sum(X)/ (n_samples*n_features) = 2 → sum(X) = 4*n_samples.  
+
+Simplest: X = 2 * ones. If n_samples=2, n_features=2, shape (2,2), mean=2 indeed.  
+
+Then avg = sqrt(2/2)=1, so W = ones (2x2).  
+
+So:
+
+- X: 2x2 array of twos  
+- W: None (ignored but not None triggers warning; but maybe None)  
+- H: ones 2x2  
+- update_H: False  
+- init irrelevant? if init isn't 'custom', it goes to elif not update_H branch; init doesn't matter except must be valid.
+
+n_components=2, but _n_components? For 'auto', code sets _n_components = H.shape[0]=2.
+
+We must set self.solver='mu', n_components maybe 2.
+
+Parameters in self: defaults except solver. n_components initially 2? Could be 'auto', but since update_H=False: _check_init(H, (self._n_components,...)) — here self._n_components must match H.shape[0]=2. If n_components='auto', _n_components might still be 'auto' before check — but _check_init takes (self._n_components, n_features), and 'auto' string in shape... that's wrong unless already set? Actually _n_components is an attribute used internally, presumably equals n_components until changed. If n_components='auto', then _n_components='auto', and _check_init with shape[0]="auto" is allowed (checks "auto" string), so passes. Then after, _n_components=H.shape[0]=2.
+
+But in structure `_n_components` is one value, could be 2 or 'auto'. Since structure needs final values possibly after mutation, but we predict input before execution: so _n_components must match what's passed in. If input had n_components='auto', then _n_components='auto' initially.
+
+Let's check constraints: solver isn't a param in __init__, so probably set elsewhere. In input structure, solver is present, so maybe actual NMF class sets it.
+
+Also beta_loss etc. can be left at defaults.
+
+So minimal:
+
+self:
+- n_components: 2 (or 'auto'? safer: 'auto' works too, but final output W,H shape=2x2 requires H given shape=2, so _n_components='auto' must pass check with H.shape[0]=2 vs 'auto' string — allowed, then set _n_components=2. Then avg=sqrt(X.mean()/2)=sqrt(2/2)=1 fits. But with n_components=2 also fine. I'll use n_components=2 to be explicit.)
+
+init: None (it's ignored in this branch)  
+beta_loss default 'frobenius'  
+tol 1e-4  
+max_iter 200  
+random_state None  
+alpha_W 0.0  
+alpha_H 'same'  
+l1_ratio 0.0  
+verbose 0  
+solver: 'mu'  
+shuffle: False (NMF default is False? but not used here)  
+n_features_in_: 2 (would be set during fit from X)  
+_n_components: 2  
+_beta_loss: same as beta_loss ('frobenius'), set in fit before calling _check_w_h.
+
+args:
+X: [[2,2],[2,2]]  
+W: None (to avoid warning, since init!='custom' and update_H=False, but code warns if W is not None. If None, no warn. W ignored anyway.)  
+H: [[1,1],[1,1]]  
+update_H: False
+
+kwargs: {}  
+
+Final check:  
+- init=='custom'? No.  
+- update_H False: W None so no warn, _check_init(H, (2,2)) passes, _n_components set 2, H dtype same as X (float), solver=='mu': avg=sqrt(2/2)=1, W gets ones.  
+Returns (ones, ones). Matches output.
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "n_components": 2,
+        "init": null,
+        "beta_loss": "frobenius",
+        "tol": 0.0001,
+        "max_iter": 200,
+        "random_state": null,
+        "alpha_W": 0.0,
+        "alpha_H": "same",
+        "l1_ratio": 0.0,
+        "verbose": 0,
+        "solver": "mu",
+        "shuffle": false,
+        "n_features_in_": 2,
+        "_n_components": 2,
+        "_beta_loss": "frobenius"
+    },
+    "args": {
+        "X": [[2.0, 2.0], [2.0, 2.0]],
+        "W": null,
+        "H": [[1.0, 1.0], [1.0, 1.0]],
+        "update_H": false
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

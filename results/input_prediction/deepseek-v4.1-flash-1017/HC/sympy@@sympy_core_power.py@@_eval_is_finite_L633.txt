@@ -1,0 +1,96 @@
+We need to predict the input to `_eval_is_finite` given that the output is `None`.
+
+The method is:
+
+```python
+def _eval_is_finite(self):
+    if self.exp.is_negative:
+        if self.base.is_zero:
+            return False
+        if self.base.is_infinite or self.base.is_nonzero:
+            return True
+    c1 = self.base.is_finite
+    if c1 is None:
+        return
+    c2 = self.exp.is_finite
+    if c2 is None:
+        return
+    if c1 and c2:
+        if self.exp.is_nonnegative or fuzzy_not(self.base.is_zero):
+            return True
+```
+
+The output is `None` (null).  
+That means the function did not return `True` or `False` — it either returned early with `return` (meaning `None`) or fell through without hitting a return.
+
+We need to find a case where:
+
+- Either `self.exp.is_negative` is not True, or if it is True, base isn't zero and base isn't infinite/nonzero (so no return from that block).
+- Then `c1 = self.base.is_finite` is `None` → immediate `return` (None).  
+OR `c1` is not None but `c2 = self.exp.is_finite` is None → return None.  
+OR both c1 and c2 are not None, but `c1 and c2` is False → skip final block, implicitly returns None.  
+OR both c1 and c2 are True, but the inner condition `self.exp.is_nonnegative or fuzzy_not(self.base.is_zero)` is False or None → no return, returns None.
+
+We just need one example that yields None. The simplest: make `base.is_finite` be None.
+
+For example, base = Symbol('x') with no assumptions → base.is_finite is None.  
+exp can be anything, say 2.
+
+Check:
+- `self.exp.is_negative`: exp=2 → is_negative = False (assuming integer 2). So skip first block.
+- `c1 = base.is_finite` → None → `return` → None. Works.
+
+So self can be `Pow(Symbol('x'), 2)`.
+
+But we need to match the structure: `self` is an instance of Pow (or subclass). The structure wants "self": XXX. Likely we put something like `Pow(Symbol('x'), 2)` in symbolic form.
+
+But maybe they want JSON representation of the object? In the example, they used strings for paths. Here, self is a symbolic expression. We can write it as `"x**2"` or `"Pow(x, 2)"`? Probably `"x**2"` is fine for prediction, but we should be consistent with how they represent SymPy objects. In the example, they used plain strings for paths. Here, maybe we use `"x**2"`.
+
+But careful: `Symbol('x')` has no assumptions, so `is_finite` is None. `Integer(2).is_negative` is False. So it matches.
+
+Let's verify with a concrete example:
+
+Base = Symbol('x') (no assumptions)  
+Exp = Integer(2)
+
+- exp.is_negative → False (since 2 > 0)
+- c1 = base.is_finite → None → return None.
+
+Yes, output is None.
+
+So input: self = Pow(Symbol('x'), 2).  
+In JSON, we can write `"self": "x**2"`.
+
+But maybe they expect a more explicit form? The output is just `null`, so any self that yields None works. The simplest is base with unknown finiteness.
+
+I'll choose `"self": "x**2"`.
+
+But wait: is `x**2` guaranteed to have `is_finite` None? Yes, if x is plain symbol. But `Pow(x, 2)` might have `is_finite` computed? No, `_eval_is_finite` is what we're calling; the assumption system asks this method. For `x**2`, `base.is_finite` is None, so it returns None.
+
+Thus final answer:
+
+[INPUT]
+{
+    "self": "x**2",
+    "args": {},
+    "kwargs": {}
+}
+[/INPUT]
+
+But let's check the structure: "self": XXX. In the example, they put a dict for self (the factory). Here, self is a Pow instance. So we can put a string representation.
+
+Alternatively, maybe they want something like `{"base": "x", "exp": 2}`? But the structure says "self": XXX, not an object with fields. So string is fine.
+
+I'll go with `"x**2"`.
+
+But to be safe, maybe they want the actual SymPy object notation: `"Pow(Symbol('x'), Integer(2))"`. But that's verbose. I'll stick with `"x**2"`.
+
+Final answer:
+
+[INPUT]
+{
+    "self": "x**2",
+    "args": {},
+    "kwargs": {}
+}
+[/INPUT]

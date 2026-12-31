@@ -1,0 +1,449 @@
+[THOUGHT]
+We need to trace the branches encountered when evaluating `_eval_product` with term = (i**2 + 5*i + 4)/(i**2 + 2*i - 3) and limits (i, u+v, u-1).
+
+1. `if k not in term.free_symbols` → k = i. term contains i → not taken → 'N'.
+2. `if a == n` → a = u+v, n = u-1. These are not equal symbolically (u+v vs u-1). Not taken → 'N'.
+3. `if term.has(KroneckerDelta) and _has_simple_delta(...)` → term is a rational function, no KroneckerDelta → not taken → 'N'.
+4. `dif = n - a` → dif = (u-1) - (u+v) = -v - 1.
+5. `if dif.is_Integer` → -v-1 is not an Integer (it's symbolic in v) → not taken → 'N'.
+6. `elif term.is_polynomial(k)` → term is a rational function (not polynomial in i). Not taken → 'N'.
+7. `elif term.is_Add` → term is a fraction, which is Mul of numerator and 1/denominator (or Pow with negative exponent). Not an Add → not taken → 'N'.
+8. `elif term.is_Mul` → yes, term = (i**2 + 5*i + 4) * (i**2 + 2*i - 3)**(-1). So taken → 'Y'.
+
+   Now inside the Mul branch:
+   - term.args gives two args: numerator (Add) and denominator as Pow with exp -1.
+   
+   For each t in term.args:
+     - First t = i**2 + 5*i + 4 (an Add). Call _eval_product(t, limits).
+       Inside that recursive call:
+         - k=i in t.free_symbols → first branch 'N'
+         - a==n? No → 'N'
+         - has KroneckerDelta? No → 'N'
+         - dif.is_Integer? No → 'N'
+         - t.is_polynomial(k)? Yes → 'Y' for `elif term.is_polynomial(k)`
+         
+         Inside polynomial branch:
+           - poly = t.as_poly(i)
+           - roots(poly) → roots of i**2+5i+4 = 0 → i = -1, -4. all_roots = {-1:1, -4:1}.
+           - M = 1+1 = 2
+           - A = RisingFactorial(a - (-1), n-a+1)**1 * RisingFactorial(a - (-4), n-a+1)**1
+           - Q = (n - (-1))**1 * (n - (-4))**1
+           - poly.degree() = 2. M < poly.degree()? 2 < 2? No → 'N' for `if M < poly.degree()`
+           - returns poly.LC()**(n-a+1) * A * B → this returns a value (not None).
+       Back in Mul branch: p is not None → 'Y' for `if p is not None` → exclude.append(p).
+     - Second t = (i**2 + 2*i - 3)**(-1) (a Pow). Call _eval_product(t, limits).
+       Inside recursive call:
+         - k=i in t.free_symbols? t = (i**2+2i-3)**(-1), contains i → 'N' for first branch
+         - a==n? No → 'N'
+         - KroneckerDelta? No → 'N'
+         - dif.is_Integer? No → 'N'
+         - t.is_polynomial(k)? No, it's a Pow with negative exp → 'N'
+         - t.is_Add? No → 'N'
+         - t.is_Mul? No, it's a Pow (base is Add) → 'N'
+         - t.is_Pow? Yes → 'Y' for `elif term.is_Pow`
+           Inside Pow branch:
+             - `if not term.base.has(k)` → term.base = i**2+2i-3 has i → not taken → 'N'
+             - `elif not term.exp.has(k)` → term.exp = -1, does not have i → taken → 'Y'
+               Then p = self._eval_product(term.base, limits). term.base = i**2+2i-3 (Add).
+               Inside that call:
+                 - k=i in term.base.free_symbols → 'N'
+                 - a==n? No → 'N'
+                 - KroneckerDelta? No → 'N'
+                 - dif.is_Integer? No → 'N'
+                 - is_polynomial? Yes → 'Y'
+                   Inside polynomial branch:
+                     - roots(i**2+2i-3=0) → i = 1, -3. all_roots = {1:1, -3:1}
+                     - M = 2
+                     - poly.degree() = 2. M < 2? No → 'N'
+                     - returns value (not None).
+               Back in Pow branch: p is not None → 'Y' for `if p is not None`
+               return p**term.exp → returns value.
+       Back in Mul branch: p is not None → 'Y' for `if p is not None` → exclude.append(p).
+   
+   After loop: exclude has 2 elements, not empty → `if not exclude` is False → 'N'
+   Else branch taken → 'Y' for else.
+   Returns A*B.
+   Mul branch exits, returns value.
+
+We already counted the Mul branch as 'Y' for the top-level elif term.is_Mul. Now, the rest of elif chain after term.is_Mul (is_Pow, isinstance Product) are not evaluated because the elif matched. So no more top-level branches.
+
+But we need to note that the code has caught all branch points as they are encountered in order:
+
+Top-level:
+- line31: N
+- line32 (only if line31 taken? No, line31 not taken so we skip inner? Wait the structure: line31 if taken? N. Then line32 is inside that if block, but since line31 not taken, line32 is skipped. So we don't record line32? The instructions say "For each time that branch point is encountered during execution". If line31 not taken, we don't execute line32 at all. So line32 branch is NOT encountered. So we don't record N for line32? Let's check: In example, they only recorded branches that were actually reached. So we only record a branch if that line is executed.
+
+Let's re-trace sequentially ignoring unexecuted branches:
+
+Top-level:
+- line31: condition k not in term.free_symbols → False → 'N' (encountered).
+  Since not taken, skip lines 32-34.
+- line36: a == n → False → 'N' (encountered).
+  Since not taken, skip line37.
+- line39: term.has(KroneckerDelta)... → False → 'N' (encountered).
+  Skip line40.
+- line43: dif.is_Integer → False → 'N' (encountered).
+  Skip line44.
+- line46: term.is_polynomial(k) → False → 'N' (encountered).
+  Skip lines 47-63.
+- line65: term.is_Add → False → 'N' (encountered).
+  Skip lines 66-74.
+- line76: term.is_Mul → True → 'Y' (encountered).
+  Enter Mul branch lines 77-93.
+
+Inside Mul branch (line76 taken):
+- line82: p is not None → for first arg: True → 'Y'. Second arg: True → 'Y'. So two 'Y's.
+- line84: else branch (p is None) → for first arg: False? Wait line82 taken so line84 not executed. For second arg: line82 taken so line84 not executed. So line84 branch never encountered in this loop? Actually line82 and line84 are if/else. When line82 condition True, we execute line83, skip line84. So line84 branch is not encountered when line82 taken. When line82 condition False, line84 is encountered (else). In our case both args gave p not None (we think?), so line82 taken both times, so line84 never encountered. So we only record line82: Y, Y. And no entry for line84?
+  But wait: The recursive call for the second arg (Pow) - we need to verify if p is not None. We traced Pow branch: `if p is not None` inside Pow branch was 'Y' and it returned p**term.exp, so the recursive call returns a value (not None). So indeed p is not None for both args. So line82: ['Y','Y'], line84: [] (not encountered).
+
+- line87: if not exclude: exclude has 2 elements → False → 'N' (encountered).
+- line89: else: taken → 'Y' (encountered).
+
+After Mul branch returns, we skip the remaining elifs (line95, line106) because elif chain already matched. So those branches not encountered.
+
+But wait: inside the recursive calls, we have additional branch points that are encountered. We need to record them in order of execution. The code is one function, so branch points from recursive calls appear in the overall sequence.
+
+Let's list all branch executions in chronological order:
+
+Top-level call:
+1. line31: N
+2. line36: N
+3. line39: N
+4. line43: N
+5. line46: N
+6. line65: N
+7. line76: Y
+
+Now inside Mul branch:
+8. line82 (first arg: numerator Add): p is not None → Y
+   But before this, we called _eval_product on numerator. That recursive call executes its own branches:
+   Recursive call on numerator (i**2+5i+4):
+     a. line31: N
+     b. line36: N
+     c. line39: N
+     d. line43: N
+     e. line46: Y (is_polynomial)
+        Inside polynomial branch:
+        f. line59: M < poly.degree() → N
+     Return value.
+   So branches a-f recorded before line82 for first arg.
+   Then line82: Y (for first arg).
+
+9. line82 (second arg: denominator Pow): but before that, recursive call on Pow:
+   Recursive call on Pow (i**2+2i-3)**(-1):
+     g. line31: N
+     h. line36: N
+     i. line39: N
+     j. line43: N
+     k. line46: N (is_polynomial? No)
+     l. line65: N (is_Add? No)
+     m. line76: N (is_Mul? No)
+     n. line95: Y (is_Pow)
+        Inside Pow branch:
+        o. line96: not term.base.has(k) → base has i → False → N
+        p. line100: elif not term.exp.has(k) → exp=-1 no i → True → Y
+           Then p = self._eval_product(term.base, limits). term.base = i**2+2i-3 (Add).
+           Recursive call on base:
+             q. line31: N
+             r. line36: N
+             s. line39: N
+             t. line43: N
+             u. line46: Y (is_polynomial)
+                Inside polynomial branch:
+                v. line59: N
+             Return value.
+           Back in Pow branch:
+           w. line103: if p is not None → True → Y
+        Return p**term.exp.
+   Back in Mul branch:
+   x. line82: Y (for second arg)
+
+10. line87: N
+11. line89: Y
+
+Now we also have line84 branch - never encountered? Actually line84 is else of line82. Since line82 was Y both times, line84 never executed. So no entry for line84.
+
+Also line32: never encountered because line31 N.
+line37: never because line36 N.
+line40: never because line39 N.
+line44: never because line43 N.
+line47-63: line59 encountered only in polynomial branch. line59: N in numerator, N in base. So two 'N's for line59.
+line66-74: line72 else? For term.is_Add branch - not taken at top-level. But inside recursive calls? No Add branch taken anywhere? The base i**2+2i-3 is Add, but in its recursive call, line65 (is_Add) was N because we went to line46 is_polynomial Y before reaching line65? Wait in recursive call on base (i**2+2i-3):
+   q. line31: N
+   r. line36: N
+   s. line39: N
+   t. line43: N
+   u. line46: Y (is_polynomial) → so we enter polynomial branch and skip line65. So line65 not encountered there. So line65 only encountered at top-level: N. So line72 else branch never encountered. Good.
+
+line96: N (once, in Pow branch)
+line100: Y (once, in Pow branch)
+line103: Y (once, in Pow branch)
+line106: never encountered because in top-level we went Mul branch. In recursive calls, we never reached line106? In Pow branch recursive call, after Pow branch we returned, didn't go to line106. So line106 not encountered.
+
+line82: Y, Y (two times)
+line84: never encountered.
+
+So the sequence of branches encountered in order:
+line31: N
+line36: N
+line39: N
+line43: N
+line46: N
+line65: N
+line76: Y
+line31: N (numerator recursive)
+line36: N
+line39: N
+line43: N
+line46: Y
+line59: N
+line82: Y (first arg)
+line31: N (Pow recursive)
+line36: N
+line39: N
+line43: N
+line46: N
+line65: N
+line76: N
+line95: Y
+line96: N
+line100: Y
+line31: N (base recursive)
+line36: N
+line39: N
+line43: N
+line46: Y
+line59: N
+line103: Y
+line82: Y (second arg)
+line87: N
+line89: Y
+
+But the annotation is per branch line, and we need to list all taken outcomes for each branch line in order of execution. The example shows they replace ?? with a list of outcomes for that specific branch line as it is encountered multiple times.
+
+We need to count for each branch line how many times encountered and outcomes.
+
+Let's tally per line:
+
+line31: encountered at top-level (N), numerator recursive (N), Pow recursive (N), base recursive (N) → total 4 times, all N → ['N','N','N','N']
+line36: top-level N, numerator N, Pow N, base N → 4 times N → ['N','N','N','N']
+line39: top-level N, numerator N, Pow N, base N → 4 times N → ['N','N','N','N']
+line43: top-level N, numerator N, Pow N, base N → 4 times N → ['N','N','N','N']
+line46: top-level N, numerator Y, Pow N, base Y → 4 times: N, Y, N, Y → ['N','Y','N','Y']
+line59: numerator N, base N → 2 times N → ['N','N'] (only encountered in polynomial branch when M<degree check)
+line65: top-level N, Pow N → 2 times N → ['N','N']
+line76: top-level Y, Pow N → 2 times: Y, N → ['Y','N']
+line82: first arg Y, second arg Y → 2 times Y → ['Y','Y']
+line84: never encountered → empty list? But the branch marker is on code line 84. Should we put empty list? The instructions say replace ?? with a list for each time that branch point is encountered. If never encountered, maybe empty list? In example, no branch with no encounters. But logically if a branch point is never reached, we might put empty list. However, the code line exists, so we must replace ?? with something. Possibly []? Let's check if any branch is never encountered in example? No. But I think we should put [] if never encountered. But we can also omit? The instructions say replace every "??" with prediction. So we must put a list. For line84, we put [].
+line87: N once → ['N']
+line89: Y once → ['Y']
+line95: Y once → ['Y']
+line96: N once → ['N']
+line100: Y once → ['Y']
+line103: Y once → ['Y']
+line106: never encountered → []
+
+But wait line32: never encountered → []
+line37: never → []
+line40: never → []
+line44: never → []
+line72: never → []
+line106: never → []
+
+Also line82: we have ['Y','Y']
+line84: []
+line87: ['N']
+line89: ['Y']
+line95: ['Y']
+line96: ['N']
+line100: ['Y']
+line103: ['Y']
+line106: []
+
+But we must ensure we haven't missed any branch encountered inside the recursive calls. Let's double-check the recursive call on numerator: term = i**2+5i+4. We said line46 Y, line59 N. Did we miss line65? After polynomial branch returns, we skip line65. So line65 not encountered in numerator recursive. Good. Did we miss line76? After polynomial branch returns, we skip line76. So line76 not encountered in numerator recursive. Good. Similarly for base recursive: line46 Y, line59 N, skip rest.
+
+In Pow recursive: we went line95 Y, line96 N, line100 Y, then called _eval_product on base (which we traced), then line103 Y. Did we miss line82 inside that? No, line82 is in Mul branch, not reached.
+
+So the tally seems correct.
+
+Now we need to output the annotated code with these lists. The code has branch markers at lines 31,32,36,39,43,46,59,65,72,76,82,84,87,89,95,96,100,103,106.
+
+Let's list them with our predictions:
+
+31: ['N','N','N','N']
+32: []
+36: ['N','N','N','N']
+39: ['N','N','N','N']
+43: ['N','N','N','N']
+46: ['N','Y','N','Y']
+59: ['N','N']
+65: ['N','N']
+72: []
+76: ['Y','N']
+82: ['Y','Y']
+84: []
+87: ['N']
+89: ['Y']
+95: ['Y']
+96: ['N']
+100: ['Y']
+103: ['Y']
+106: []
+
+But wait line32 is inside if k not in term.free_symbols. Since that condition never true, line32 never executed. So empty list.
+
+Similarly line37,40,44,72 never executed.
+
+Check line59: only executed if we enter polynomial branch and after computing M. We entered polynomial branch twice (numerator and base). Both times M < degree? For numerator: M=2, degree=2 → False → N. For base: M=2, degree=2 → False → N. So ['N','N'] correct.
+
+Line65: term.is_Add. Top-level: term is Mul, so N. Pow recursive: term is Pow, so after line76 N, we check line95 is_Pow Y, so we never reach line65? Wait in Pow recursive, we had line76 N (is_Mul? No), then line95 Y (is_Pow). But line65 is elif term.is_Add. In an if-elif chain, if line76 is N, we go to next elif line95? Actually the chain is:
+if ... line31
+if ... line36
+if ... line39
+if ... line43
+elif ... line46
+elif ... line65
+elif ... line76
+elif ... line95
+elif ... line106
+
+So in Pow recursive, after line43 N, we check line46 N, then line65 N, then line76 N, then line95 Y. So line65 is encountered in Pow recursive (N). So line65 encountered twice: top-level N, Pow recursive N → ['N','N']. Correct.
+
+Line76: top-level Y, Pow recursive N → ['Y','N']. Correct.
+
+Line82: encountered only in Mul branch. In top-level Mul branch, we loop over term.args (two args). For each, we check if p is not None. Both times Y. So ['Y','Y']. Correct.
+
+Line84: else of line82. Never executed because line82 always Y. So empty list.
+
+Line87: if not exclude. exclude has 2 elements, so not empty → not exclude is False → N. Only encountered once in top-level Mul branch. So ['N'].
+
+Line89: else of line87. Taken → Y. So ['Y'].
+
+Line95: Pow recursive only. Y. So ['Y'].
+
+Line96: Pow recursive, not term.base.has(k) → N. So ['N'].
+
+Line100: elif not term.exp.has(k) → Y. So ['Y'].
+
+Line103: if p is not None inside Pow branch → Y. So ['Y'].
+
+Line106: isinstance(term, Product) never reached because in all calls we exited earlier via elif chain. So empty list.
+
+Also check line32,37,40,44,72: empty lists.
+
+Now we need to format the output with these replacements. The code snippet provided has line numbers, but we just need to replace ?? with the list.
+
+Let's write the answer.[ANSWER]
+1 from __future__ import print_function, division
+2 from sympy.tensor.indexed import Idx
+3 from sympy.core.mul import Mul
+4 from sympy.core.singleton import S
+5 from sympy.core.symbol import symbols
+6 from sympy.concrete.expr_with_intlimits import ExprWithIntLimits
+7 from sympy.functions.elementary.exponential import exp, log
+8 from sympy.polys import quo, roots
+9 from sympy.simplify import powsimp
+10 from sympy.core.compatibility import range
+11 from sympy.concrete.summations import Sum
+12 from sympy.concrete.delta import deltaproduct, _has_simple_delta
+13 from sympy.concrete.summations import summation
+14 from sympy.functions import KroneckerDelta, RisingFactorial
+15 from sympy.simplify.simplify import product_simplify
+16 from sympy.concrete.summations import Sum
+17 from sympy.concrete.summations import Sum
+18 
+19 
+20 
+21 class Product(ExprWithIntLimits):
+22     __slots__ = ['is_commutative']
+23     function = term
+24     def _eval_product(self, term, limits):
+25         from sympy.concrete.delta import deltaproduct, _has_simple_delta
+26         from sympy.concrete.summations import summation
+27         from sympy.functions import KroneckerDelta, RisingFactorial
+28 
+29         (k, a, n) = limits
+30 
+31         if k not in term.free_symbols: ## [BRANCH]taken=['N','N','N','N'][/BRANCH]
+32             if (term - 1).is_zero: ## [BRANCH]taken=[] [/BRANCH]
+33                 return S.One
+34             return term**(n - a + 1)
+35 
+36         if a == n: ## [BRANCH]taken=['N','N','N','N'][/BRANCH]
+37             return term.subs(k, a)
+38 
+39         if term.has(KroneckerDelta) and _has_simple_delta(term, limits[0]): ## [BRANCH]taken=['N','N','N','N'][/BRANCH]
+40             return deltaproduct(term, limits)
+41 
+42         dif = n - a
+43         if dif.is_Integer: ## [BRANCH]taken=['N','N','N','N'][/BRANCH]
+44             return Mul(*[term.subs(k, a + i) for i in range(dif + 1)])
+45 
+46         elif term.is_polynomial(k): ## [BRANCH]taken=['N','Y','N','Y'][/BRANCH]
+47             poly = term.as_poly(k)
+48 
+49             A = B = Q = S.One
+50 
+51             all_roots = roots(poly)
+52 
+53             M = 0
+54             for r, m in all_roots.items():
+55                 M += m
+56                 A *= RisingFactorial(a - r, n - a + 1)**m
+57                 Q *= (n - r)**m
+58 
+59             if M < poly.degree(): ## [BRANCH]taken=['N','N'][/BRANCH]
+60                 arg = quo(poly, Q.as_poly(k))
+61                 B = self.func(arg, (k, a, n)).doit()
+62 
+63             return poly.LC()**(n - a + 1) * A * B
+64 
+65         elif term.is_Add: ## [BRANCH]taken=['N','N'][/BRANCH]
+66             p, q = term.as_numer_denom()
+67             q = self._eval_product(q, (k, a, n))
+68             if q.is_Number:
+69 
+70                 from sympy.concrete.summations import Sum
+71                 p = exp(Sum(log(p), (k, a, n)))
+72             else: ## [BRANCH]taken=[] [/BRANCH]
+73                 p = self._eval_product(p, (k, a, n))
+74             return p / q
+75 
+76         elif term.is_Mul: ## [BRANCH]taken=['Y','N'][/BRANCH]
+77             exclude, include = [], []
+78 
+79             for t in term.args:
+80                 p = self._eval_product(t, (k, a, n))
+81 
+82                 if p is not None: ## [BRANCH]taken=['Y','Y'][/BRANCH]
+83                     exclude.append(p)
+84                 else: ## [BRANCH]taken=[] [/BRANCH]
+85                     include.append(t)
+86 
+87             if not exclude: ## [BRANCH]taken=['N'][/BRANCH]
+88                 return None
+89             else: ## [BRANCH]taken=['Y'][/BRANCH]
+90                 arg = term._new_rawargs(*include)
+91                 A = Mul(*exclude)
+92                 B = self.func(arg, (k, a, n)).doit()
+93                 return A * B
+94 
+95         elif term.is_Pow: ## [BRANCH]taken=['Y'][/BRANCH]
+96             if not term.base.has(k): ## [BRANCH]taken=['N'][/BRANCH]
+97                 s = summation(term.exp, (k, a, n))
+98 
+99                 return term.base**s
+100            elif not term.exp.has(k): ## [BRANCH]taken=['Y'][/BRANCH]
+101                p = self._eval_product(term.base, (k, a, n))
+102
+103                if p is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+104                    return p**term.exp
+105
+106        elif isinstance(term, Product): ## [BRANCH]taken=[] [/BRANCH]
+107            evaluated = term.doit()
+108            f = self._eval_product(evaluated, limits)
+109            if f is None:
+110                return self.func(evaluated, limits)
+111            else: ## [BRANCH]taken=[] [/BRANCH]
+112                return f
+[/ANSWER]

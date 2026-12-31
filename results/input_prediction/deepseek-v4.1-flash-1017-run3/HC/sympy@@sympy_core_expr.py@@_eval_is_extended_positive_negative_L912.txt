@@ -1,0 +1,113 @@
+To determine the input to `_eval_is_extended_positive_negative`, let's analyze how the method works:
+
+1. It first checks `if self.is_number:` — so `self` must be a number-like expression (no free symbols).
+2. It calls `self._eval_evalf(2)`. If that fails (raises `ValueError`) or returns `None`, it returns `None` — but the output is `False`, so `_eval_evalf(2)` must succeed and return something with `_prec == 1` being false.
+3. It computes `f = self.evalf(2)`. If `f.is_Float`, then `match = (f, S.Zero)`. Otherwise, `match = pure_complex(f)`.
+4. If `match is None`, returns `False`. Since output is `False`, `match` could be `None` here — OR it could proceed further and hit one of the other `return False` conditions.
+5. The main `False` returns:
+   - `match is None` → `False`
+   - `not (i.is_Number and r.is_Number)` → `False`
+   - `r._prec != 1 and i._prec != 1` → returns `bool(not i and (r > 0 if positive else r < 0))`. If this returns `False`, then either `i` is nonzero, or `r <= 0` (if positive) / `r >= 0` (if not positive).
+
+Given the output is `False` for a specific `positive` value, one straightforward scenario is `match is None` — meaning the evalf didn't produce a pure real (with or_real) or pure complex form that `pure_complex` could parse. That happens if `f` is not a Float and `pure_complex(f)` returns `None` (e.g., `f` is an expression like `sqrt(2)` unevaluated to Float).
+
+However, the simplest concrete case: pick `self` to be a negative real number, and `positive=True`. For example, `self = S(-1)` (Integer -1).
+
+Check:
+- `self.is_number` → True (it's a Number).
+- `self._eval_evalf(2)` → returns a Float with `_prec` > 1, not None. But note: for a plain Integer, `_eval_evalf` comes from `numbers._eval_evalf`, returning `Float._new(...)`. With prec for n=2, `_prec` should be > 1. OK.
+- `n2 = self._eval_evalf(2)`; `getattr(n2, '_prec', 1)` — for a Float it's not 1.
+- `n2 is S.NaN` → False.
+- `f = self.evalf(2)` → for `S(-1)`, `n=2`, but the special case: `if n == 1 and isinstance(self, Number)` — n is 2 here, so skip. `evalf` on Integer goes through `_eval_evalf` giving a Float. `f.is_Float` → True, so `match = (f, S.Zero)`.
+- `r, i = f, S.Zero`. `i.is_Number` True, `r.is_Number` True.
+- `r._prec != 1 and i._prec != 1` → i is Zero, `i._prec` is 1 (Zero has `_prec = 1`? Actually Integer 0 → `_prec` from `_eval_evalf`? Wait — `i = S.Zero` is an Integer, it has `_prec = 1` because Integer._prec is 1). Actually Integer `_prec` is 1 — so `i._prec != 1` is False. So we go to `elif r._prec == 1 and (not i or i._prec == 1) and self._eval_is_algebraic() and (not self.has(Function)):`.
+
+Hmm — first branch condition fails because `i._prec == 1`, so `i._prec != 1` is False → whole first condition False. Then check elif: `r._prec == 1`? For Float r, its `_prec` is > 1 (since we did evalf to 2 digits → prec > 1). So elif fails too.
+
+Then falls through to implicit `return None`? But the output is `False`, so maybe my example needs adjustment.
+
+If `match is None` is simpler. When does `pure_complex(f)` return None? When `f` is not a Float (like a symbolic expression or `Rational` or `sqrt(2)` unevaluated). But evalf(2) usually gives Float for numbers. Unless `n2` earlier had `_prec == 1`, causing early `return None` — but that gives None not False.
+
+Given `False` is only returned in specific cases, maybe the method returned `False` from the `match is None` path. That requires `f.is_Float` False and `pure_complex(f)` is None. Example: `self = sqrt(2)` — `self.is_number` True. `_eval_evalf(2)` — for `sqrt(2)`, `_eval_evalf` goes through Pow → maybe returns Float; `n2` is Float with `_prec` > 1. Then `f = self.evalf(2)` → gives a Float (approx 1.4). So `f.is_Float` True, so match = (f, 0), then r, i numbers, first branch: `r._prec != 1` True? Float `_prec` for 2 digits is > 1 (probably ~7). i._prec = 1 → `i._prec != 1` False → whole first condition False. elif: r._prec == 1? False → skip. Falls off → returns None implicitly. That's not False.
+
+To actually get `False`: one direct case is `match is None`. How to make `pure_complex(f)` None while `f.is_Float` is False? If `f` is something like `I` (ImaginaryUnit), but `I.evalf(2)` gives `1.0*I` which is not Float, and pure_complex(1.0*I) → let's check: `h, t = v.as_coeff_Add()` → for `1.0*I`, h=0, t=1.0*I; c, i = t.as_coeff_Mul() → c=1.0, i=I → returns (0, 1.0)... so not None. Hmm.
+
+If `f` is unevaluated like `exp(I*pi/7)` maybe evalf fails to give Float → f not Float → pure_complex may fail if not in a+I*b form with numbers. But evalf usually gives a+bi floats.
+
+Simpler: maybe the `not (i.is_Number and r.is_Number)` branch. For that, `match` must be non-None, but `i` or `r` not a Number. Example: `self = pi` (NumberSymbol). `pi.is_number` True. `_eval_evalf(2)` → Float. `f = pi.evalf(2)` → Float. match = (f, 0). r, i numbers? Float, Zero — numbers. So not that.
+
+What about `self = 2 + I`? is_number True. evalf(2) → 2.0 + 1.0*I, not Float (Add). pure_complex gives (2.0, 1.0) — numbers. So again not that.
+
+What if `self = sqrt(2) + I*sqrt(3)`? evalf(2) → 1.4 + 1.7*I → Add, pure_complex → (1.4, 1.7) numbers.
+
+Back to simplest: maybe `match is None` and `f` not Float happens for `f = S.true`? but is_number False for BooleanTrue? Actually `S.true.is_number` is False, so method returns None early (not False). Hmm.
+
+Maybe a case where `self.evalf(2)` gives something like `nan` or `zoo` or `oo`. For `oo` (Infinity): `oo.is_number`? Infinity is a Number? Actually `oo.is_number` is True. `_eval_evalf(2)` on oo: `numbers._eval_evalf` → `Float._new(self._as_mpf_val(prec), prec)` — `_as_mpf_val` for oo returns `mlib.mpf_inf`? Possibly gives Float('inf'), `_prec`? Might be 1? In that case `n2._prec == 1` → returns None (not False).
+
+Maybe `S.NaN`: is_number True. `_eval_evalf(2)` — `Float._new` maybe fails? Actually NaN's `_as_mpf_val`? Not sure.
+
+The code has `if n2 is S.NaN: return None`. So no.
+
+Given difficulty, maybe they picked a case where `i` is nonzero and r not > 0 (for positive=True) → returns False from the last branch: `bool(not i and (r > 0 if positive else r < 0))`. That is False if `i` nonzero OR r <= 0. E.g., self = -1 + I. evalf(2) → -1.0 + 1.0*I (Add). pure_complex gives (-1.0, 1.0). r, i numbers. First branch: r._prec != 1 True, i._prec != 1 True → returns `bool(not i and (r > 0 if positive else r < 0))` → i=1.0 truthy → not i False → returns False. Yes! That works.
+
+So self = -1 + I, positive=True (or False, doesn't matter since i nonzero → always False).
+
+Check `_eval_is_algebraic` relevance: We never reach elif because first branch condition `r._prec != 1 and i._prec != 1` is True here.
+
+Thus, input:
+self = -1 + I, positive = True.
+
+But is positive True or False? With i nonzero, result is False regardless. But the method name suggests checking for positive or negative extended. If positive=False means checking negative, result also False (since i nonzero, can't be purely negative real). So either works. But simplest match: positive=True.
+
+But is `-1 + I` "is_number" True? Add args -1, I → both numbers → True.
+
+`self._eval_evalf(2)` → `Add._eval_evalf`? For Add, `_eval_evalf` from `operations` would re-evaluate parts → returns an Add with Floats? Possibly `-1.0 + 1.0*I` as an Add? But `getattr(n2, '_prec', 1)` — for Add, does it have `_prec`? No → getattr default 1 → returns None early (gives None, not False). Wait — that breaks it.
+
+Actually many objects lack `_prec`, so `getattr(n2, '_prec', 1) == 1` → True for composite expressions like Add. So that would return None, not False.
+
+Thus need `n2` to be a Float or something with `_prec` not 1. But then `f = self.evalf(2)` must not be Float and `pure_complex(f)` must give numbers r,i with `_prec != 1`.
+
+Maybe `self = -pi`? is_number True. `n2 = self._eval_evalf(2)` → Float (has _prec > 1). `f = (-pi).evalf(2)` → Float? Actually `-pi` is Mul(-1, pi), evalf gives Float -3.1. `f.is_Float` True → match = (f, 0) → r Float, i Zero. r._prec != 1 True, i._prec != 1 False (Zero has _prec 1) → first branch False; elif: r._prec==1 False → falls through None.
+
+Hmm. This is tricky because to hit False, need to reach a return False. The explicit `return False` lines: `if match is None: return False`, `if not (i.is_Number and r.is_Number): return False`, and the boolean from last line. Since many normal numbers fall through to None, maybe they picked a case where match is None → `f` not Float, `pure_complex` None. Example: self = exp(1) (E). `E.is_number` True. `n2 = E._eval_evalf(2)`? E is NumberSymbol, `_eval_evalf` from NumberSymbol? probably Float, _prec > 1. `f = E.evalf(2)` → Float 2.7. f.is_Float True, match = (f, 0), same as before → None.
+
+What about `self = I`? is_number True. `n2 = I._eval_evalf(2)`? I is ImaginaryUnit, `_eval_evalf`? Probably returns Float(0)+Float(1)*I? Actually I is Atomic, `_eval_evalf` from Atomic? But then `getattr(n2,'_prec',1)` maybe 1 → None. If n2 is Float like `1.0*I`? Actually `I._eval_evalf(2)` might return `Float(0,2) + Float(1,2)*I` → Add → no _prec → returns None. So skip.
+
+Given output False, perhaps `match is None` was hit. When is pure_complex None but f not Float? E.g., f = 2**Rational(1,3) unevaluated? evalf will give Float. Or f = `S.Half`? `Rational(1,2).evalf(2)` → Float 0.5.
+
+Maybe `f` is `S.ComplexInfinity` (zoo). zoo.is_number True. `_eval_evalf(2)` on zoo? maybe returns zoo or nan; `f = zoo.evalf(2)` → zoo? Not Float. `pure_complex(zoo)` → probably None → returns False. Good.
+
+Check: zoo is ComplexInfinity, which is a Number? `zoo.is_number` True. `n2 = zoo._eval_evalf(2)` → numbers._eval_evalf maybe returns `Float._new(mpf_inf...)`? Actually zoo._as_mpf_val? mlib.mpf_inf? maybe gives `nan`? If n2 is S.NaN → return None (not False). If n2 is Float with _prec >1, then f = zoo.evalf(2) → zoo? Not Float, pure_complex(zoo) → as_coeff_Add? zoo.as_coeff_Add gives (0, zoo). t=zoo truthy; c,i = zoo.as_coeff_Mul() → c=1, i=zoo? i is not I → returns None. So match None → return False. That works: self=zoo, positive=True (or False). Output False.
+
+Thus simplest: self = S.ComplexInfinity, positive=True.
+
+But is zoo.is_number True? Yes (it's a Number, ComplexInfinity). So that works.
+
+Given the output is just False, either self=-1+I (fails due to _prec issue) or self=zoo (works).
+
+I'll go with zoo.
+
+Input:
+[INPUT]
+{
+    "self": "zoo",
+    "args": {
+        "positive": true
+    },
+    "kwargs": {}
+}
+[/INPUT]
+
+But representation of zoo in JSON? They might use `"ComplexInfinity"` or `"zoo"`. I'll use `"zoo"` as it's a valid sympy S.ComplexInfinity repr. Actually S.ComplexInfinity prints as `zoo`. But JSON input probably uses string `"zoo"`. I'll go with that.
+
+[/THOUGHT]
+
+[INPUT]
+{
+    "self": "zoo",
+    "args": {
+        "positive": true
+    },
+    "kwargs": {}
+}
+[/INPUT]

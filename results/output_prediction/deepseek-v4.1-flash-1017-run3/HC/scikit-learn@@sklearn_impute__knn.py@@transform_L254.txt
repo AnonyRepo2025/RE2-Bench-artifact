@@ -1,0 +1,220 @@
+Let's go through the `transform` method step-by-step.
+
+**Input:**
+- `_fit_X`:  
+  ```
+  [[nan,  1.,  5., nan,  1.],
+   [ 2., nan,  1., nan,  2.],
+   [ 6.,  3., nan, nan,  3.],
+   [ 1.,  2.,  9., nan,  4.]]
+  ```
+- `_mask_fit_X`: masks for missing in fit_X (True where NaN in fit)
+- `_valid_mask`: [True, True, True, False, True] → column 3 is all NaN in fit_X → invalid for imputation (will be dropped).
+
+`X` in transform = same as `_fit_X`.
+
+---
+
+**Step 1:** `check_is_fitted` → estimator is fitted. OK.
+
+---
+
+**Step 2:** `is_scalar_nan(np.nan)` → True. So `ensure_all_finite = 'allow-nan'`.
+
+---
+
+**Step 3:** `validate_data` will check array, maybe convert to float and copy=True.
+
+---
+
+**Step 4:** `mask = _get_mask(X, np.nan)` → mask = same as `_mask_fit_X` initially (since X == fit_X).
+
+`mask_fit_X = _mask_fit_X`  
+`valid_mask = [True, True, True, False, True]`
+
+---
+
+**Step 5:** `X_indicator = super()._transform_indicator(mask)`:
+- add_indicator=True, indicator_ exists (MissingIndicator), so it transforms mask → will produce indicator matrix for NaN mask for features with missing in fit or transform?  
+`MissingIndicator(error_on_new=False)` means there might be new missing patterns allowed, but here X's missing mask is identical to fit's, so indicator output will reflect columns that had missing in fit.
+
+Which columns had missing in fit? All except maybe none? Check:
+- col0: NaN in rows 0 → has missing
+- col1: NaN in row1 → has missing
+- col2: NaN in row2 → has missing
+- col3: all NaN in fit → actually, it's all missing in fit, but mask includes col3 as True everywhere. Does MissingIndicator include features that are all NaN in fit? Yes, it will include any feature with missing in fit.
+
+But here `_valid_mask` says col3 invalid; however indicator is separate; indicator_ is fit on fit_X's mask. Fit mask col3 is all True → that's all missing → MissingIndicator will include it (since features='missing-only' but all missing?). Actually default features='missing-only' → only those with missing in fit, but features param default will include all with missing in fit. So col3 has missing in fit → will be in indicator features. But col3 is all missing in fit; still counts as having missing values in fit. So indicator output shape = (n_samples, 4) — cols 0,1,2,3.
+
+But let’s check: maybe in fit, MissingIndicator stores features_ = [0,1,2,3] because all have at least one missing in fit_X.
+
+Actually:
+- col0: True at row0 → has missing
+- col1: True at row1 → has missing
+- col2: True at row2 → has missing
+- col3: True at all rows → has missing
+
+So features_ = [0,1,2,3] → indicator output shape (4,4).
+
+So `X_indicator` is a boolean array shape (4,4) with same mask values for those columns.
+
+---
+
+**Step 6:** `if not np.any(mask[:, valid_mask])` → check if any missing in valid columns: valid_mask = [T,T,T,F,T] → columns 0,1,2,4 have missing in X? mask[:, valid_mask] → mask columns [0,1,2,4]:
+
+Original mask:
+```
+row0: [T,F,F,T,F] → valid subset: [T,F,F,F] 
+row1: [F,T,F,T,F] → valid subset: [F,T,F,F]
+row2: [F,F,T,T,F] → valid subset: [F,F,T,F]
+row3: [F,F,F,T,F] → valid subset: [F,F,F,F]
+```
+Any True? Yes. So skip early return.
+
+---
+
+**Step 7:** `row_missing_idx = np.flatnonzero(mask[:, valid_mask].any(axis=1))`
+Check each row (valid_mask columns only):
+- row0: [T,F,F,F] → any True → yes
+- row1: [F,T,F,F] → yes
+- row2: [F,F,T,F] → yes
+- row3: [F,F,F,F] → no
+
+So row_missing_idx = [0,1,2]
+
+---
+
+**Step 8:** `non_missing_fix_X = np.logical_not(mask_fit_X)`
+
+mask_fit_X:
+```
+[T,F,F,T,F]
+[F,T,F,T,F]
+[F,F,T,T,F]
+[F,F,F,T,F]
+```
+non_missing_fix_X:
+```
+[F,T,T,F,T]
+[T,F,T,F,T]
+[T,T,F,F,T]
+[T,T,T,F,T]
+```
+
+---
+
+**Step 9:** dist_idx_map: zeros(4); dist_idx_map[row_missing_idx] = [0,1,2] → dist_idx_map=[0,1,2,0]
+
+---
+
+**Step 10:** `pairwise_distances_chunked` with reduce_func=process_chunk on X[row_missing_idx, :] (rows 0,1,2) against self._fit_X (rows 0..3).
+
+---
+
+**Inside process_chunk:**  
+dist_chunk shape = (3,4) (nan_euclidean distances). start=0 probably in one chunk.
+
+row_missing_chunk = row_missing_idx[0:3] = [0,1,2]
+
+Loop col=0..4:
+
+**col=0:** valid_mask[0]=True.  
+col_mask = mask[[0,1,2],0] = [True, False, False] → any? yes.  
+potential_donors_idx = np.nonzero(non_missing_fix_X[:,0]) → non_missing_fix_X[:,0] = [F,T,T,T] → indices [1,2,3] (rows 1,2,3 in fit have col0 non-missing).  
+receivers_idx = row_missing_chunk[np.flatnonzero([True,False,False])] = [0]  
+dist_subset = dist_chunk[dist_idx_map[[0]] - 0][:, [1,2,3]] → dist_chunk[[0]][:, [1,2,3]] (row0 in chunk, distance to fit rows 1,2,3).  
+Check all_nan_dist_mask: any all NaN distances? Possibly if no common non-missing features between receiver and donor. For receiver row0 (X[0]): has NaN in col0,col3; donor row1 has NaN col1,col3; check overlap non-missing: receiver non-missing = col1,col2,col4; donor row1 non-missing = col0,col2,col4 → common col2,col4 → distance defined. similarly row2 donor: non-missing col0,col1,col4 → common col1,col4. row3 donor: non-missing col0,col1,col2,col4 → common col1,col2,col4 → all defined. So no all_nan.
+
+n_neighbors = min(5, len([1,2,3])=3) = 3.  
+call _calc_impute(dist_subset, 3, fit_X[[1,2,3],0], mask_fit_X[[1,2,3],0]).
+
+fit_X[[1,2,3],0] = [2,6,1]; mask_fit_X[[1,2,3],0] = [F,F,F] → all valid.
+
+dist_subset: 3 distances from row0 to rows1,2,3 in fit. With 'uniform' weights, weight_matrix = ones; but if donors_dist has NaN? Not here.
+
+donors_idx = argpartition(dist_subset, 2) → top 3 smallest (all 3). choose all → average value = (2+6+1)/3 = 3.0. So X[0,0]=3.0.
+
+---
+
+**col=1:** valid_mask[1]=True.  
+col_mask = mask[[0,1,2],1] = [False, True, False] → any? yes.  
+potential_donors_idx = np.nonzero(non_missing_fix_X[:,1]) → non_missing_fix_X[:,1]=[T,F,T,T] → indices [0,2,3].  
+receivers_idx = [1] (row1 in X).  
+dist_subset = dist_chunk[dist_idx_map[[1]]-0][:, [0,2,3]] = dist_chunk[1][:, [0,2,3]]  
+Check all NaN? row1 in X: missing col1,col3; donors: row0 fit missing col0,col3; common non-missing=col2,col4 → ok. row2 fit missing col2,col3; common=col0,col4 (ok). row3 fit missing col3; common=col0,col2,col4 (ok). No all NaN.
+
+n_neighbors=min(5,3)=3. fit_X[[0,2,3],1] = [1,3,2]; mask_fit_X[[0,2,3],1] = [F,F,F] all valid.  
+distances from row1 (X[1]) to fit rows0,2,3:  
+compute: row0 fit col1=1 non-missing? yes but mask says F (not missing) — We consider whole vectors ignoring missing, but not recompute; all are valid. average = (1+3+2)/3 = 2.0. So X[1,1]=2.0.
+
+---
+
+**col=2:** valid_mask[2]=True.  
+col_mask = mask[[0,1,2],2] = [False, False, True] → any? yes.  
+potential_donors_idx = np.nonzero(non_missing_fix_X[:,2]) → non_missing_fix_X[:,2]=[T,T,F,T] → indices [0,1,3].  
+receivers_idx = [2] (X row2).  
+dist_subset = dist_chunk[dist_idx_map[[2]]-0][:, [0,1,3]] = dist_chunk[2][:, [0,1,3]].  
+Check all NaN? row2 in X missing col2,col3; donors: row0 fit missing col0,col3; common non-missing col1,col4 → ok. row1 fit missing col1,col3; common non-missing col0,col4 → ok. row3 fit missing col3; common col0,col1,col4 → ok. No all NaN.
+
+n_neighbors=3. fit_X[[0,1,3],2] = [5,1,9]; mask_fit_X[[0,1,3],2]=[F,F,F] all valid. average = (5+1+9)/3=5.0. X[2,2]=5.0.
+
+---
+
+**col=3:** valid_mask[3]=False → skip.
+
+---
+
+**col=4:** valid_mask[4]=True. mask col4 all False → no missing in receivers → skip.
+
+---
+
+Done process_chunk.
+
+---
+
+**Step 11:** After loop over chunks:  
+X now:  
+Row0: [3.0, 1, 5, nan, 1]  
+Row1: [2, 2.0, 1, nan, 2]  
+Row2: [6, 3, 5.0, nan, 3]  
+Row3: [1, 2, 9, nan, 4]
+
+Wait, col3 not in valid_mask, so we leave as is for now (will drop later).
+
+---
+
+**Step 12:** keep_empty_features=False → Xc = X[:, valid_mask] → drop col3.
+
+Xc:
+```
+[[3.0, 1, 5, 1],
+ [2, 2.0, 1, 2],
+ [6, 3, 5.0, 3],
+ [1, 2, 9, 4]]
+```
+
+---
+
+**Step 13:** `super()._concatenate_indicator(Xc, X_indicator)`:
+add_indicator=True → hstack Xc with X_indicator.  
+X_indicator is indicator transform of original mask (before imputation), which shape (4,4) (features_=[0,1,2,3]). So final shape (4, 4+4=8).
+
+Boolean → maybe cast? np.hstack will produce float (because Xc float).
+
+So rows:  
+row0: Xc row0 + X_indicator row0 = [3.0,1,5,1] + [T,F,F,T] → [3,1,5,1,1,0,0,1] (True=1, False=0)  
+row1: [2,2,1,2] + [F,T,F,T] = [2,2,1,2,0,1,0,1]  
+row2: [6,3,5,3] + [F,F,T,T] = [6,3,5,3,0,0,1,1]  
+row3: [1,2,9,4] + [F,F,F,T] = [1,2,9,4,0,0,0,1]
+
+That's final output.
+
+---
+
+[OUTPUT]
+```
+{
+    "output": [[3.0, 1.0, 5.0, 1.0, 1.0, 0.0, 0.0, 1.0], [2.0, 2.0, 1.0, 2.0, 0.0, 1.0, 0.0, 1.0], [6.0, 3.0, 5.0, 3.0, 0.0, 0.0, 1.0, 1.0], [1.0, 2.0, 9.0, 4.0, 0.0, 0.0, 0.0, 1.0]]
+}
+```
+[/OUTPUT]

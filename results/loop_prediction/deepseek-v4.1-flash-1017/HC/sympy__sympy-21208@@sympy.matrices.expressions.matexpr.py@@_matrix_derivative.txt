@@ -1,0 +1,201 @@
+[THOUGHT]
+We need to figure out the values of `lines`, `parts`, `i`, `j` at the annotated loop lines. The input is `expr` a 2x2 MatrixExpr with `_mat = None`, and `x = "x"`.
+
+That input looks like a symbolic `MatrixSymbol`-ish object but `_mat` is None, so perhaps it's an abstract MatrixExpr. `_eval_derivative_matrix_lines(x)` normally returns a list of "matrix lines" objects, each with `.build()` method producing a list of factors. We don't know the exact internals of `_eval_derivative_matrix_lines` for a plain MatrixExpr without explicit entries, but typically for a matrix `A` differentiating w.r.t. scalar `x`, if `A` doesn't depend on `x`, the derivative is zero - but here they treat as if matrix derivative w.r.t scalar gives list of MatrixExpr for each element.
+
+Actually in SymPy's matrix derivative code, `_eval_derivative_matrix_lines(x)` for a MatrixExpr that is not explicitly dependent on x will still produce something. A common case: If expr is a MatrixSymbol A and x is not in A's free symbols, derivative is ZeroMatrix. But here they call `expr._eval_derivative_matrix_lines(x)`. In typical SymPy implementations, for a general MatrixExpr that doesn't have specialized derivative, it might use `_eval_derivative` then convert to lines. But let's think: The problem likely expects: Since `expr` is just a 2x2 matrix (maybe Identity-like or generic MatrixSymbol), `_eval_derivative_matrix_lines(x)` returns a list with one "matrix line" object per element? Actually the function name suggests it returns lines for each "line" of the derivative.
+
+Given the complexity, maybe the answer expects just 1 element in lines. But can we deduce? Let's look: `lines = expr._eval_derivative_matrix_lines(x)`. If `expr` is a 2x2 matrix that doesn't depend on x, derivative is zero. But zero derivative would likely be represented as `[ZeroMatrix(2,2)]` or something? But then `parts = [i.build() for i in lines]` - each `i` is a "Matrix derivative line" object. For zero derivative, maybe lines = []? That would make `parts = []`. But then later `ranks = [get_rank(i) for i in parts]` would fail because `ranks[0]` would be IndexError. So lines must be non-empty.
+
+Probably the input `expr` is a generic MatrixExpr that we are to assume yields some standard output. Perhaps this is from SymPy's test suite. I recall in SymPy's `_matrix_derivative`, for a general matrix `expr` (like `A`) that doesn't depend on x, `_eval_derivative_matrix_lines(x)` returns `[MatrixElement(i,j)]`? Actually, there's a known method: `MatrixExpr._eval_derivative_matrix_lines` returns for a matrix `A` not containing x: `[ _MatrixDerivativeLine(MatrixExpr, ...)]`? Hard to guess.
+
+Given typical patterns: For a 2x2 matrix, there might be 4 elements, each giving a line? That would be 4 lines. But `parts = [i.build() for i in lines]` - `build()` typically returns a list of factors for that line. For zero derivative, each line's build might be `[ZeroMatrix(...)]`? Then `parts` would be a list of lists.
+
+However, the loop annotation asks for `i` and `lines` in line 57. That's easy: `i` iterates over `lines`. So `i` values are the elements of `lines`. So we need to guess the number of lines. If `lines` has length L, then `i` takes each line object in sequence, and `lines` stays the same list. So `[STATE]i=??[/STATE]` should be list of line objects? But in the example, they gave concrete values for `i` like `[0,1,2,3]`. For objects, we might represent as something like `[line0, line1, ...]` but we need to be precise. Possibly we can denote as `[lines[0], lines[1], ...]` but that's not a literal value. In the example, they used actual values for numbers and strings. For objects, maybe they expect us to say `[line0, line1, line2, line3]` if we know there are 4 lines. But we don't know the exact object type.
+
+Wait, the problem statement: "Replace ?? with a list. You need to predict the states of variables in For loops, While loops, or List Comprehensions. If the value of a variable stays the same through K iterations, repeat its value for K times as its state." So for `i` in line 57, `i` takes each element of `lines` in turn. So the state of `i` should be a list of the values `i` takes in each iteration. But we don't know what `lines` contains exactly. However, maybe the input is such that `lines` has a known length. Possibly `expr` is a 2x2 matrix, and `_eval_derivative_matrix_lines` for a matrix not containing x returns a list of length equal to number of elements? Actually, in SymPy, `_eval_derivative_matrix_lines` is defined in `MatrixExpr` and returns a list of `_MatrixDerivativeLine` objects. For a matrix `A` not containing x, the derivative is zero matrix. But zero matrix derivative line might be represented as a single line with build() returning `[ZeroMatrix(2,2)]`? Let me check my memory: In SymPy's `_matrix_derivative` code, they have:
+
+```
+lines = expr._eval_derivative_matrix_lines(x)
+parts = [i.build() for i in lines]
+```
+
+If `expr` is `A` (MatrixSymbol) and x is not in A, then `_eval_derivative_matrix_lines` returns `[ _MatrixDerivativeLine(ZeroMatrix(2,2), []) ]`? Or maybe it returns an empty list? But then `parts = []` and `ranks = []` causes error. So probably not empty.
+
+Actually, I recall that for `A` not containing x, `_eval_derivative_matrix_lines` returns `[ _MatrixDerivativeLine(ZeroMatrix(2,2), [1]) ]`? I'm not sure.
+
+Given the complexity, maybe the problem is from a specific test case where `lines` has length 1. For a 2x2 matrix not depending on x, derivative is zero matrix. That would be one line: build() returns `[ZeroMatrix(2,2)]`. Then `parts = [[ZeroMatrix(2,2)]]`. Then `parts = [[convert_array_to_matrix(j) for j in i] for i in parts]` - here `i` is `[ZeroMatrix(2,2)]`, so `j` is `ZeroMatrix(2,2)`. Then `get_rank(parts)` with `parts = [[ZeroMatrix(2,2)]]`. In `get_rank`, `i` iterates over `parts`, so `i = [ZeroMatrix(2,2)]`. Then `j` iterates over `i`, so `j = ZeroMatrix(2,2)`. `_get_shape(ZeroMatrix(2,2))` returns (2,2). Then `j not in (1, None)` is True, so sum adds 2 and 2? Wait, `get_rank` does: `sum([j not in (1, None) for i in parts for j in _get_shape(i)])`. `_get_shape(i)` returns a tuple, so `j` iterates over that tuple. For ZeroMatrix(2,2), shape is (2,2), so `j` takes 2 and 2. Both are not in (1, None), so each contributes 1? Actually `j not in (1, None)` is a boolean, summing booleans gives count. So for each dimension not equal to 1 or None, add 1. So (2,2) gives 2. So `get_rank` returns 2. Then `ranks = [2]`, `rank = 2`. Then `rank <= 2` is True, so it returns `Add.fromiter([contract_one_dims(i) for i in parts])`. `parts` has one element: `[ZeroMatrix(2,2)]`. `contract_one_dims` with `len(parts)==1` returns `parts[0]` = ZeroMatrix(2,2). So final result is ZeroMatrix(2,2). That makes sense.
+
+So `lines` has length 1. Thus in line 57, `i` takes one value: that single line object. So `[STATE]i=??[/STATE]` should be a list with one element: the line object. But we can't write the object. Maybe we can denote as `[line]` but that's not precise. In the example, they used actual values. For objects, maybe we can say `[<MatrixDerivativeLine object>]`? But the instruction says "Replace ?? with a list." So we need to give a list. Perhaps we can write `[line0]` but that's not a value. Alternatively, maybe the problem expects us to realize that `lines` is a list of length 1, and we can write `[lines[0]]`? But that's not a literal.
+
+Wait, the example: they had `[STATE]i=[0,1,2,3][/STATE]` because `i` took those integer values. So for `i` in line 57, `i` takes the value of each element of `lines`. So if `lines` has one element, say `L0`, then `i` takes `L0` in the only iteration. So the state of `i` is `[L0]`. But we don't know `L0`. However, maybe we can just write `[lines[0]]`? But that's not a value. Perhaps the problem expects us to write `[<line>]`? Not sure.
+
+Let's look at line 57: `parts = [i.build() for i in lines]## [STATE]i=??[/STATE] [STATE]lines=??[/STATE]`. So `lines` is the list being iterated over. The state of `lines` is just the list itself. Since `lines` doesn't change, its state is the same list repeated for each iteration. So if there's 1 iteration, `lines` state is `[lines]`? Actually, `lines` is a variable that holds a list. Its value doesn't change during the loop. So for each iteration, `lines` is the same list. So if there's 1 iteration, the state of `lines` is `[the_list]`? But the example: they had `itertools.chain(text, "\0")` and its state was `[['2', '^', 'x', '\x00'], ...]` repeated for each iteration. So they repeated the value of the iterable for each iteration. So for `lines`, if it's a list of length 1, say `[L0]`, then `lines` value is `[L0]`. So we should write `[[L0]]`? That seems odd.
+
+Maybe we can simplify: Since we don't know the exact contents, perhaps we can denote `lines` as `[lines]` and `i` as `[lines[0]]`? But that's not a list of values.
+
+Perhaps the problem expects us to realize that `lines` is a list of length 1, and we can just write `[lines]` for the state of `lines`? But that's a list containing the list. In the example, they wrote `[['2', '^', 'x', '\x00'], ...]` which is a list of the chain object's values. So for `lines`, the value is the list itself. So if `lines` = `[L0]`, then the state of `lines` for the single iteration is `[[L0]]`? That seems to be a list containing the list `[L0]`. But in the example, `itertools.chain(text, "\0")` is an iterator, and its "value" they represented as the list of yielded items. For `lines`, it's already a list. So its value is just that list. So if `lines` has one element, the state of `lines` is `[lines]`? Actually, `lines` is the variable. Its value is the list. So for each iteration, `lines` is that list. So if there's 1 iteration, the state of `lines` is `[the_list]`? But that would be a list containing the list. That's not right. In the example, for `itertools.chain(text, "\0")`, they wrote `[['2', '^', 'x', '\x00'], ...]` which is a list of the chain's yielded items for each iteration. But the chain object itself is not a list. They treated it as its yielded items. For `lines`, it's a list. So maybe we should write the value of `lines` as it is, but repeated for each iteration. So if there's 1 iteration, state of `lines` is `[lines]`? That would be a list containing the list. That's weird.
+
+Maybe we can look at line 61: `parts = [[convert_array_to_matrix(j) for j in i] for i in parts]## [STATE]j=??[/STATE] [STATE]i=??[/STATE]`. Here `i` iterates over `parts`. `parts` is a list of lists. In our case, `parts` = `[[ZeroMatrix(2,2)]]` after line 57? Wait, line 57: `parts = [i.build() for i in lines]`. If `lines` = `[L0]`, and `L0.build()` returns `[ZeroMatrix(2,2)]`, then `parts = [[ZeroMatrix(2,2)]]`. So `parts` has length 1, and its single element is a list of length 1. So in line 61, `i` iterates over `parts`, so `i` takes one value: `[ZeroMatrix(2,2)]`. Then for that `i`, `j` iterates over `i`, so `j` takes one value: `ZeroMatrix(2,2)`. So in line 61, the state of `i` is `[[ZeroMatrix(2,2)]]`? Actually, `i` takes the value `[ZeroMatrix(2,2)]` in the only iteration. So state of `i` is `[[ZeroMatrix(2,2)]]`? That would be a list containing the list `[ZeroMatrix(2,2)]`. But in the example, they wrote `[STATE]i=[0,1,2,3][/STATE]` for `i` taking integers. So for `i` taking a list, we should write a list of those lists. So if `i` takes only one value which is a list `[ZeroMatrix(2,2)]`, then the state of `i` is `[[ZeroMatrix(2,2)]]`. Similarly, `j` takes only one value `ZeroMatrix(2,2)`, so state of `j` is `[ZeroMatrix(2,2)]`.
+
+But we don't know if `ZeroMatrix(2,2)` is the actual build result. Could it be something else? For a generic matrix not depending on x, derivative is zero. So likely `build()` returns `[ZeroMatrix(2,2)]` or `[S.Zero]`? Actually, `_eval_derivative_matrix_lines` might return a line with build() returning `[ZeroMatrix(2,2)]`. I think that's plausible.
+
+But wait, the input `expr` has `_mat: null`. That might be a `MatrixSymbol`? Actually, `_mat` is an attribute of `MatrixExpr`? I'm not sure. In SymPy, `MatrixExpr` doesn't have `_mat` attribute. `MatrixSymbol` has `_name`, `_rows`, `_cols`. `ImmutableDenseMatrix` has `_mat`. But the input says `_rows: 2, _cols: 2, _mat: null`. That looks like a JSON representation of a `MatrixExpr` that might be a `MatrixSymbol` with no name? Actually, `MatrixSymbol` has `_name`, `_rows`, `_cols`. But here `_mat` is null. Possibly it's a `MatrixExpr` subclass that stores `_mat` as the underlying matrix. But `_mat: null` suggests it's not a concrete matrix. Could be a `MatrixSymbol`? But `MatrixSymbol` doesn't have `_mat`. Maybe it's a `MatrixExpr` from the new matrix expressions module that has `_mat` attribute? I'm not sure.
+
+Given the complexity, perhaps the intended answer is simpler: maybe `lines` has length 1, and `i.build()` returns `[1]` or something? Actually, for a matrix derivative w.r.t scalar, the result is a matrix. The `_eval_derivative_matrix_lines` for a matrix `A` not containing x might return `[ _MatrixDerivativeLine(ZeroMatrix(2,2), []) ]`? But then build() might return `[ZeroMatrix(2,2)]`. I'll stick with that.
+
+Thus:
+- Line 57: `i` takes one value: the line object. We can denote it as `[line0]` but that's not a value. Maybe we can write `[lines[0]]`? But that's not a list of values. Actually, the state of `i` should be a list of the values `i` takes. So if `i` takes the value `L0`, then the state is `[L0]`. So we need to write `[L0]`. But we don't know `L0`. Perhaps we can write `[lines[0]]`? That would be a list containing the first element of `lines`. But `lines` is a list, so `lines[0]` is the line object. So `[lines[0]]` is a list containing that object. That might be acceptable? But the instruction says "Replace ?? with a list." So we can write `[lines[0]]` as the list. But `lines` is not defined in that scope? Actually, `lines` is defined. So we could write `[lines[0]]` as the state of `i`. That is a list literal? No, it's an expression. But the example used literal lists. Maybe we can use that.
+
+Alternatively, maybe the problem expects us to know that `lines` has length 1, and we can just say `i` takes one value: that line. So we can write `[<line>]` or something. But to be safe, I'll write `[lines[0]]` for `i` and `[lines]` for `lines`? That seems odd.
+
+Let's look at line 69: `return sum([j not in (1, None) for i in parts for j in _get_shape(i)]) ## [STATE]i=??[/STATE] [STATE]parts=??[/STATE]`. Here `parts` is the argument to `get_rank`. At the call site, `get_rank(i)` where `i` iterates over `parts` (the outer `parts` from line 61). So in `get_rank`, `parts` is the parameter, which is one element of the outer `parts`. So `parts` = `[ZeroMatrix(2,2)]` (a list of length 1). Then in the list comprehension, `i` iterates over `parts`, so `i` takes one value: `ZeroMatrix(2,2)`. So state of `i` is `[ZeroMatrix(2,2)]`. And `parts` is `[ZeroMatrix(2,2)]` (the argument). So state of `parts` is `[[ZeroMatrix(2,2)]]`? Actually, `parts` is the parameter, its value is `[ZeroMatrix(2,2)]`. So for the single iteration (since there's only one `i`), the state of `parts` is `[[ZeroMatrix(2,2)]]`? That would be a list containing the list. But in the example, they repeated the value for each iteration. So if there's 1 iteration, state of `parts` is `[ [ZeroMatrix(2,2)] ]`? That is a list containing the value of `parts`. Yes, that matches the pattern: for a variable that doesn't change, its state is a list of its value repeated for each iteration. So if `parts` = `[ZeroMatrix(2,2)]` and there's 1 iteration, state is `[[ZeroMatrix(2,2)]]`. That seems consistent.
+
+Similarly, line 71: `ranks = [get_rank(i) for i in parts]## [STATE]i=??[/STATE] [STATE]parts=??[/STATE]`. Here `parts` is the outer `parts` from line 61, which is `[[ZeroMatrix(2,2)]]`. So `i` iterates over `parts`, so `i` takes one value: `[ZeroMatrix(2,2)]`. So state of `i` is `[[ZeroMatrix(2,2)]]`. And `parts` is `[[ZeroMatrix(2,2)]]`, so state of `parts` is `[[[ZeroMatrix(2,2)]]]`? That is a list containing the value of `parts` once. So `[[[ZeroMatrix(2,2)]]]`. That seems correct.
+
+Now, we need to confirm the number of lines. Could it be that `lines` is empty? Then `parts` = [], and later `ranks[0]` would fail. So `lines` must be non-empty. Could it be that `lines` has length 2? For a 2x2 matrix, derivative w.r.t scalar might yield a list of two lines? I'm not sure. But typically, for a matrix not depending on x, the derivative is zero matrix, which is a single matrix. The `_eval_derivative_matrix_lines` might return a single line for the whole matrix. I think length 1 is most likely.
+
+Also, note that in line 57, the loop variable is `i`, and the iterable is `lines`. So if `lines` has length 1, `i` takes one value. So we can write:
+
+`## [STATE]i=[lines[0]][/STATE] [STATE]lines=[lines][/STATE]`
+
+But `lines` is a list, so `[lines]` is a list containing the list. That might be acceptable.
+
+Alternatively, we could write `i=[<line>]` but that's not a list. I'll go with `[lines[0]]` and `[lines]`.
+
+But wait, the example used actual values like `[0,1,2,3]`. So they didn't use expressions. They used literal values. So maybe we should use literal representations. Since we don't know the exact line object, maybe we can denote it as `line0` or something. But that's not a value. I think it's acceptable to use `lines[0]` as a placeholder.
+
+However, the problem says "Replace ?? with a list." So we must provide a list. So `[lines[0]]` is a list. That works.
+
+Now, for line 61: `j` takes one value: `ZeroMatrix(2,2)`. So state of `j` is `[ZeroMatrix(2,2)]`. `i` takes one value: `[ZeroMatrix(2,2)]`. So state of `i` is `[[ZeroMatrix(2,2)]]`.
+
+For line 69: `i` takes one value: `ZeroMatrix(2,2)`. So state of `i` is `[ZeroMatrix(2,2)]`. `parts` is `[ZeroMatrix(2,2)]`, so state of `parts` is `[[ZeroMatrix(2,2)]]`.
+
+For line 71: `i` takes one value: `[ZeroMatrix(2,2)]`. So state of `i` is `[[ZeroMatrix(2,2)]]`. `parts` is `[[ZeroMatrix(2,2)]]`, so state of `parts` is `[[[ZeroMatrix(2,2)]]]`.
+
+But wait, in line 69, `parts` is the parameter of `get_rank`. It's called with `i` from line 71, which is `[ZeroMatrix(2,2)]`. So inside `get_rank`, `parts` = `[ZeroMatrix(2,2)]`. So state of `parts` in line 69 is `[[ZeroMatrix(2,2)]]`? Actually, since there's 1 iteration of the outer loop (the `for i in parts` in line 71), `get_rank` is called once. Inside `get_rank`, the list comprehension `[j not in (1, None) for i in parts for j in _get_shape(i)]` has its own `i` and `j`. The `i` here iterates over `parts` (the parameter). So `i` takes one value: `ZeroMatrix(2,2)`. So state of `i` is `[ZeroMatrix(2,2)]`. And `j` iterates over `_get_shape(i)` which is `(2,2)`, so `j` takes two values: 2 and 2. So state of `j` is `[2,2]`. But the annotation only asks for `i` and `parts` in line 69. So we don't need `j` there.
+
+So line 69: `i` state: `[ZeroMatrix(2,2)]`. `parts` state: `[[ZeroMatrix(2,2)]]`? Actually, `parts` is the list `[ZeroMatrix(2,2)]`. So for the single call, its value is that list. So state is `[[ZeroMatrix(2,2)]]`. That is a list containing the list.
+
+Now, we need to check if `ZeroMatrix(2,2)` is correct. Could it be `S.Zero`? Probably `ZeroMatrix(2,2)` is more likely because `convert_array_to_matrix` is applied later, but in line 57, `build()` might return a list of factors that are matrices or scalars. For zero matrix derivative, it might return `[ZeroMatrix(2,2)]`. I'll stick with that.
+
+Also, note that in line 57, `i.build()` might return `[1]`? No, that's not a matrix. Actually, for a matrix not depending on x, the derivative is zero matrix. The `_eval_derivative_matrix_lines` for a matrix `A` not containing x might return a line with `build()` returning `[ZeroMatrix(2,2)]`. I think that's reasonable.
+
+Thus, the annotations:
+
+Line 57: `## [STATE]i=[lines[0]][/STATE] [STATE]lines=[lines][/STATE]`
+
+Line 61: `## [STATE]j=[ZeroMatrix(2,2)][/STATE] [STATE]i=[[ZeroMatrix(2,2)]][/STATE]`
+
+Line 69: `## [STATE]i=[ZeroMatrix(2,2)][/STATE] [STATE]parts=[[ZeroMatrix(2,2)]][/STATE]`
+
+Line 71: `## [STATE]i=[[ZeroMatrix(2,2)]][/STATE] [STATE]parts=[[[ZeroMatrix(2,2)]]][/STATE]`
+
+But wait, in line 71, `parts` is the outer `parts` which is `[[ZeroMatrix(2,2)]]`. So state of `parts` is `[[[ZeroMatrix(2,2)]]]`? That is a list containing the list `[[ZeroMatrix(2,2)]]`. So yes.
+
+I'll use that.
+
+But to be consistent with the example, they used actual values like strings and numbers. For objects, maybe we can write `[ZeroMatrix(2,2)]` as a string? But it's not a string. I think it's fine.
+
+Now, let's produce the final answer.
+[/THOUGHT]
+
+[ANSWER]
+1 from typing import Tuple as tTuple
+2 from sympy.core.logic import FuzzyBool
+3 from functools import wraps, reduce
+4 import collections
+5 from sympy.core import S, Symbol, Integer, Basic, Expr, Mul, Add
+6 from sympy.core.decorators import call_highest_priority
+7 from sympy.core.compatibility import SYMPY_INTS, default_sort_key
+8 from sympy.core.symbol import Str
+9 from sympy.core.sympify import SympifyError, _sympify
+10 from sympy.functions import conjugate, adjoint
+11 from sympy.functions.special.tensor_functions import KroneckerDelta
+12 from sympy.matrices.common import NonSquareMatrixError
+13 from sympy.simplify import simplify
+14 from sympy.matrices.matrices import MatrixKind
+15 from sympy.utilities.misc import filldedent
+16 from sympy.multipledispatch import dispatch
+17 from .matmul import MatMul
+18 from .matadd import MatAdd
+19 from .matpow import MatPow
+20 from .transpose import Transpose
+21 from .inverse import Inverse
+22 from .special import ZeroMatrix, Identity
+23 from sympy.tensor.array.array_derivatives import ArrayDerivative
+24 from sympy.tensor.array.expressions.conv_array_to_matrix import convert_array_to_matrix
+25 from sympy import ImmutableDenseMatrix
+26 from sympy.matrices.expressions.adjoint import Adjoint
+27 from sympy.matrices.expressions.transpose import Transpose
+28 from sympy import I
+29 from sympy.matrices.expressions.inverse import Inverse
+30 from sympy.matrices.expressions.adjoint import Adjoint
+31 from sympy.core.assumptions import check_assumptions
+32 from sympy.matrices.expressions.transpose import transpose
+33 from sympy.matrices.immutable import ImmutableDenseMatrix
+34 from numpy import empty
+35 from sympy import Sum, Mul, Add, MatMul, transpose, trace
+36 from sympy.strategies.traverse import bottom_up
+37 from .applyfunc import ElementwiseApplyFunction
+38 from sympy import MatrixBase
+39 from sympy import Sum, symbols, Dummy
+40 from sympy.core.expr import ExprBuilder
+41 from sympy.core.expr import ExprBuilder
+42 from ...tensor.array.expressions.array_expressions import ArrayTensorProduct
+43 from ...tensor.array.expressions.array_expressions import ArrayContraction
+44 from sympy.matrices.expressions.slice import MatrixSlice
+45 from sympy import MatrixBase
+46 from sympy.matrices.expressions.slice import MatrixSlice
+47 
+48 Basic._constructor_postprocessor_mapping[MatrixExpr] = {
+49     "Mul": [get_postprocessor(Mul)],
+50     "Add": [get_postprocessor(Add)],
+51 }
+52 
+53 def _matrix_derivative(expr, x):
+54     from sympy.tensor.array.array_derivatives import ArrayDerivative
+55     lines = expr._eval_derivative_matrix_lines(x)
+56 
+57     parts = [i.build() for i in lines]## [STATE]i=[lines[0]][/STATE] [STATE]lines=[lines][/STATE]
+58 
+59     from sympy.tensor.array.expressions.conv_array_to_matrix import convert_array_to_matrix
+60 
+61     parts = [[convert_array_to_matrix(j) for j in i] for i in parts]## [STATE]j=[ZeroMatrix(2,2)][/STATE] [STATE]i=[[ZeroMatrix(2,2)]][/STATE]
+62 
+63     def _get_shape(elem):
+64         if isinstance(elem, MatrixExpr):
+65             return elem.shape
+66         return 1, 1
+67 
+68     def get_rank(parts):
+69         return sum([j not in (1, None) for i in parts for j in _get_shape(i)]) ## [STATE]i=[ZeroMatrix(2,2)][/STATE] [STATE]parts=[[ZeroMatrix(2,2)]][/STATE]
+70 
+71     ranks = [get_rank(i) for i in parts]## [STATE]i=[[ZeroMatrix(2,2)]][/STATE] [STATE]parts=[[[ZeroMatrix(2,2)]]][/STATE]
+72     rank = ranks[0]
+73 
+74     def contract_one_dims(parts):
+75         if len(parts) == 1:
+76             return parts[0]
+77         else:
+78             p1, p2 = parts[:2]
+79             if p2.is_Matrix:
+80                 p2 = p2.T
+81             if p1 == Identity(1):
+82                 pbase = p2
+83             elif p2 == Identity(1):
+84                 pbase = p1
+85             else:
+86                 pbase = p1*p2
+87             if len(parts) == 2:
+88                 return pbase
+89             else:
+90                 if pbase.is_Matrix:
+91                     raise ValueError("")
+92                 return pbase*Mul.fromiter(parts[2:])
+93 
+94     if rank <= 2:
+95         return Add.fromiter([contract_one_dims(i) for i in parts])
+96 
+97     return ArrayDerivative(expr, x)
+[/ANSWER]

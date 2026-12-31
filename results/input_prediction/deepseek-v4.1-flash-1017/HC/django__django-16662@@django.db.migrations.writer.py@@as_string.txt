@@ -1,0 +1,137 @@
+We need to infer the attributes of a `MigrationWriter` instance that would produce the given output.
+
+The output is:
+
+```
+from django.db import migrations
+
+
+class "Migration(migrations.Migration)":
+
+    dependencies = [
+    ]
+
+    operations = [
+    ]
+```
+
+From the code:
+
+- `MIGRATION_TEMPLATE` is:
+
+```
+%(migration_header)s%(imports)s
+
+class Migration(migrations.Migration):
+%(replaces_str)s%(initial_str)s
+    dependencies = [
+%(dependencies)s    ]
+
+    operations = [
+%(operations)s    ]
+```
+
+If I put the given output into this template:
+
+- `migration_header` must be `""` because there’s no header.
+- `imports` = `"from django.db import migrations\n"` (note the newline after imports). This matches `imports = '\n'.join(sorted_imports) + '\n'`.
+- Right after that there's another `\n` in the template, so combined: `"from django.db import migrations\n" + "\n"` yields `"from django.db import migrations\n\n"`.
+- `replaces_str` = `''` and `initial_str` = `''` so nothing appears between class line and `dependencies`.
+- `dependencies` = `''` since the template adds indentation (the `dependencies = [\n%(dependencies)s    ]` — if `dependencies` is empty, then lines are `dependencies = [\n    ]`, but the indentation before `]` is part of template: actually in template it's `    ]` after the placeholder). Wait, the template line: `    dependencies = [\n%(dependencies)s    ]` — if dependencies is "", output line is `    dependencies = [\n    ]` matching.
+- `operations` = `''`.
+- No replaces, no initial.
+
+So:
+- `migration.operations` = empty list `[]` → operations = [] → operations string = '' (since join + '\n' if ops else '').
+- `migration.dependencies` = empty list → empty.
+- `migration.replaces` = None or [] → replaces_str=''.
+- `migration.initial` = False → initial_str=''.
+- `include_header` = False (or the migration_header is empty because include_header=False? If include_header=True, header is generated; here no header, so include_header=False).
+- `imports`: need exactly `from django.db import migrations`. Let's see how imports get built:
+
+For `operations` — empty, no operation imports.
+For dependencies — empty, no dependency imports.
+Then:
+
+If `'from django.db import models' in imports:` → but imports empty.
+Else: `imports.add('from django.db import migrations')`.
+
+So imports set = `{'from django.db import migrations'}`. Sorted → same. items['imports'] = that + '\n'.
+
+Thus all consistent with migration having empty ops and deps.
+
+`needs_manual_porting` — default is probably False? In code, only set True if migration_imports processed. Here none, so remains default likely False (set in `__init__`? We don't have given code but presumably False by default).
+
+The structure wants:
+
+```
+"self": {
+    "migration": {
+        "operations": XXX,
+        "__module__": XXX,
+        "__doc__": XXX
+    },
+    "include_header": XXX,
+    "needs_manual_porting": XXX
+},
+"args": {},
+"kwargs": {}
+```
+
+So `operations` = `[]`.
+
+`__module__` and `__doc__` — they are attributes of the migration object? Actually structure puts them inside `migration` dict, but migration is an instance of Migration class, which has `__module__` and `__doc__` as class attributes. Likely not relevant to output; but we need to provide something — since they’re in structure, maybe they want `null` or just placeholder? Maybe they are "django.db.migrations.migration" and None? But since they don’t affect output, maybe they want exactly what would be in a real migration? Possibly they expect `"django.db.migrations.migration"` and `null` but since we don't know, maybe better to leave them as `null`? But the instruction says fill placeholders, we must guess.
+
+In typical migration class, `__module__` would be `"django.db.migrations.migration"` if it's the base class, but here it's a user migration subclass typically in some app's migrations module. But this arbitrary test may not care — they might just be None or some string.
+
+Given they don't affect output, I can set them to reasonable values: `__module__`: `"django.db.migrations.migration"`, `__doc__`: null.
+
+`include_header` = false.
+
+`needs_manual_porting` = false.
+
+`args` = {} and `kwargs` = {} since as_string takes no args.
+
+Also note the output has `class "Migration(migrations.Migration)":` — with quotes around Migration — that's likely a mistake in output? Wait, in output:
+
+```
+class "Migration(migrations.Migration)":
+```
+
+That's weird — actually in template it's `class Migration(migrations.Migration):`. The given output has double quotes around `Migration(migrations.Migration)`. Possibly it's a JSON string escaping? The output is given as JSON with key "output" and the value is a string. So maybe the actual string contains `class Migration(migrations.Migration):` but when shown in JSON it's shown with quotes? No, JSON string would escape internal quotes, but here there's no internal quotes — wait look: `"output": "from django.db import migrations\n\n\nclass \"Migration(migrations.Migration)\":\n\n    dependencies = [\n    ]\n\n    operations = [\n    ]\n"` — indeed it shows `\"Migration(migrations.Migration)\"` which means the actual text has double quotes around it. That is strange because template doesn't put quotes. Could it be a trick? Possibly the migration's `__name__`? No, class name in template is fixed as `Migration`. Maybe in their test, they replaced the class name with something? But no — must be typo in problem statement maybe. We still predict input to produce exactly that output.
+
+But to produce quotes around Migration..., that would require altering template? But template is fixed. Actually template: `class Migration(migrations.Migration):` — no quotes. So to get `class "Migration(migrations.Migration)":`, we would need to modify string? Possibly they want us to ignore that and assume it's a misprint; but our job is to match output. Might be that output string actually has escaped quotes because it was double-serialized? The given output inside [OUTPUT] is JSON, so the outer quotes are JSON string delimiters, and inside we see `\"Migration(migrations.Migration)\"` — that means the string contains double quotes. So yes, actual output has quotes around class name.
+
+Could migration.__module__ or __doc__ affect this? Possibly `__module__` is used somewhere? Not in as_string. So can't produce quotes. So likely a bug in the problem, maybe they manually typed output wrong. We'll proceed with normal template.
+
+Given normal template, our earlier reasoning holds.
+
+So my answer:
+
+- operations = []
+- __module__ = "django.db.migrations.migration" (typical)
+- __doc__ = null
+- include_header = false
+- needs_manual_porting = false
+- args = {}
+- kwargs = {}
+
+Check: needs_manual_porting default? If not set in __init__, maybe not exist? But structure expects it. Set false.
+
+[INPUT]
+```
+{
+    "self": {
+        "migration": {
+            "operations": [],
+            "__module__": "django.db.migrations.migration",
+            "__doc__": null
+        },
+        "include_header": false,
+        "needs_manual_porting": false
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]

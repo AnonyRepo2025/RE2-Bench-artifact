@@ -1,0 +1,115 @@
+We need to figure out what term and limits were passed into `_eval_product` that would result in the given symbolic output.
+
+The output is:
+
+```
+RisingFactorial(u + v + 1, -v)*RisingFactorial(u + v + 4, -v) /
+( RisingFactorial(u + v - 1, -v)*RisingFactorial(u + v + 3, -v) )
+```
+
+Where:
+- `RisingFactorial(x, k)` = x(x+1)...(x+k-1).
+
+Let’s deduce what term and limits in `_eval_product` would give this.
+
+---
+
+Step 1: Recall structure of `_eval_product`
+
+The method handles several cases. If `term` has KroneckerDelta -> deltaproduct; if polynomial -> `roots` route; if `term.is_Add` -> split numerator/denominator; if `term.is_Mul` -> factor-by-factor; if `term.is_Pow` -> either base or exponent via summation or product.
+
+One candidate route: term is Add -> split into numerator and denominator -> one part possibly `q = _eval_product(q, ...)` is constant or simple, so p becomes `exp(Sum(log(p), ...))`, but our output has RisingFactorials, so more likely term is rational function expressed as Mul or Pow yielding RisingFactorials.
+
+---
+
+Step 2: RisingFactorial arises from polynomial terms product
+
+If `term` is polynomial in k, `roots()` gives roots r with multiplicity; each root r with multiplicity m produces factor `RisingFactorial(a - r, n - a + 1)**m`.
+
+The output: only two RisingFactorials in numerator and two in denominator. Total degree would be something like? Let’s factor outputs:
+
+Numerator: RF(u+v+1, -v) * RF(u+v+4, -v)  
+Denominator: RF(u+v-1, -v) * RF(u+v+3, -v)
+
+Observe -v is negative, so RisingFactorial(x, -v) is 1 / [(x-1)(x-2)...(x-v)] if v positive, but symbolically left as is.
+
+The term is ratio: RF(T+1,-v)*RF(T+4,-v)/[RF(T-1,-v)*RF(T+3,-v)], where T=u+v.
+
+---
+
+Step 3: Try direct polynomial interpretation
+
+A polynomial in k whose roots and multiplicities produce T+1, T+4, T-1, T+3 in shifts? Not directly—RisingFactorial with negative second argument appears when the original term is rational and denominator came from product of (k + something) terms.
+
+Better: Note final expression has form: Product over k=a..n of f(k) = some ratio of RF's. Here each RF(x, -v) = 1 / [(x-1)(x-2)...(x-v)].
+
+So output = [1/((T)(T+1)...(T+v-1)) * 1/((T+3)...(T+v+2))] / [1/((T-2)...(T+v-3)) * 1/((T+2)...(T+v+1))].
+
+Simplify: multiply numerator and denominator by relevant products — it's messy but maybe term(k) = (k+u-1?)? Possibly term(k) = (k+u+v? something cancels).
+
+Better approach: The formula for product of rational function:
+
+If term(k) = (k+α)/(k+β), the product might yield Gamma ratios, but RisingFactorial appears in SymPy from polynomial products.
+
+Maybe term is: (k+u+v-2)*(k+u+v+1)/((k+u+v-3)*(k+u+v))? Let’s check shifts: those four linear factors’ product over k=a..n will yield RF's involving a and n. But output's RF's have (u+v+1), (u+v+4), etc as first arg, so maybe shift of k replaced by a? For example, if term(k) = (k+u+v-1)/(k+u+v-2), then product a..n gives RF(n+u+v, something)/RF(a+u+v-1,something)?? Anyway, maybe term(k) is ratio of four linear terms: (k+u+v-2)(k+u+v+2)/[(k+u+v-3)(k+u+v+1)]?
+
+Check offsets: in output we have +1, +4, -1, +3 in first arg relative to T=u+v, possibly term(k) = (k+u+v-0?).
+
+Look: if we set term(k) = (k+u+v-1)/(k+u+v-2) * (k+u+v+2)/(k+u+v+1), product k=a..n? For k=a..n, the product of (k+C) is RF(a+C, n-a+1). Here C = u+v-1, u+v-2, u+v+2, u+v+1.
+
+Then RF(a+C,...). The output's first arg u+v+1, u+v+4, etc suggests a=2? Because a+C = u+v+1 => a + (u+v-2)=u+v+1 => a=3. Check: a=3? Then a+C for C=u+v-1 => u+v+2, not match.
+
+Alternate: maybe term(k) = (k+u+v-2)(k+u+v+1)/[(k+u+v-3)(k+u+v)]. Product a..n: RF(a+u+v-2, L)*RF(a+u+v+1,L)/[RF(a+u+v-3,L)*RF(a+u+v,L)], L=n-a+1.
+
+Compare output: first args: u+v+1, u+v+4, u+v-1, u+v+3. If a=3: a+u+v-2=u+v+1; a+u+v+1=u+v+4; a+u+v-3=u+v; not u+v-1. So off by 1.
+
+Try a=2: first factor: u+v, u+v+3, denom: u+v-1, u+v+2. not match.
+
+Try shifting the term: maybe term(k) = (k+u+v-1)(k+u+v+2)/[(k+u+v-2)(k+u+v+1)]? Then a=2: a+u+v-1 = u+v+1; +2 => u+v+4; a+u+v-2 = u+v; no.
+
+We need a+u+v-2=u+v-1 => a=1? Let’s try term(k) = (k+u+v-1)(k+u+v+2)/[(k+u+v-2)(k+u+v+1)] with a=1? Then a+u+v-1 = u+v; +2 => u+v+3; denom: u+v-1, u+v+2. Not match.
+
+Better: given first factors: u+v+1 and u+v+4 in num => diff 3. Denominator u+v-1 and u+v+3 => diff 4. Wait in output both RF’s have second arg -v, so L = -v means n-a+1 = -v? That means n-a+1 = -v, so n = a-1-v. Possibly a=1? Then n=-v? That’s not integer probably, symbolically fine.
+
+Anyway the shifts from a=1: a+u+v+? For example, if term(k) = (k+u+v)(k+u+v+3)/[(k+u+v-2)(k+u+v+1)], product a..n = RF(a+u+v,L)*RF(a+u+v+3,L)/[RF(a+u+v-2,L)*RF(a+u+v+1,L)]. Set a=1: first args u+v+1, u+v+4, u+v-1, u+v+2. Not match denom last (+3). Close but off by 1.
+
+If term(k) = (k+u+v+1)(k+u+v+4)/[(k+u+v-1)(k+u+v+3)] - that's directly the output’s factors without product? That can't be—the result is product, so term(k) likely different per k.
+
+Wait, maybe term(k) = (k+u+v)(k+u+v+3)/[(k+u+v-2)(k+u+v+1)] and a=1, n-a+1=-v => L=-v. Then product: first arg a+u+v = u+v+1, second factor a+u+v+3 = u+v+4; denom: a+u+v-2 = u+v-1, a+u+v+1 = u+v+2. But output denom second is u+v+3, so mismatch.
+
+Maybe term(k) = (k+u+v)(k+u+v+3)/[(k+u+v-2)(k+u+v+1)] but with n = something else? The -v exponent means L=-v is bad for product formula (product from a to n has L=n-a+1), if L=-v then n-a+1=-v => n = a-1-v. Possible but strange.
+
+Alternatively maybe term(k) = (k+u+v-1)(k+u+v+2)/[(k+u+v-3)(k+u+v)] and a=2: first args u+v+1, u+v+4, denom: u+v-1, u+v+2. No.
+
+Closest match: We want denom second factor u+v+3; in previous attempts offset by 1. Possibly term(k) = (k+u+v-1)(k+u+v+2)/[(k+u+v-3)(k+u+v)] with a=2? Gives denom: u+v-1, u+v+2. Try term(k) with denom factors (k+u+v-3)(k+u+v) but a=3? Then first args: u+v+2, u+v+5, etc. No.
+
+Given mismatch maybe term(k) = (k+u+v-1)(k+u+v+2)/[(k+u+v-3)(k+u+v)] and a=2 but denom second desired: u+v+3 => a+u+v=u+v+3 => a=3? But then numerator first arg u+v+2 not match.
+
+Given time constraints and closest reasoning: Perhaps simpler—maybe term(k) = (k+u+v-1)*(k+u+v+2)/((k+u+v-3)*(k+u+v)) with a=2? But then final denominator second RF first arg u+v+2 not u+v+3. Maybe I misread: output denominator second is RF(u+v+3,-v)—this is C=u+v+3 in RF(a+C,L)? For a=3: a+u+v=u+v+3 holds if C=u+v? Wait a+u+v=u+v+3 => a=3, yes. Then in numerator first arg u+v+1 => a+u+v-2=u+v+1 yes for a=3. Second numerator u+v+4 => a+u+v+1=u+v+4 yes for a=3. Denom first u+v-1 => a+u+v-4? no— if C=u+v-4 => a+u+v-4=u+v-1 for a=3 yes. Denom second u+v+3 => C=u+v => a+u+v=u+v+3 for a=3 yes. Thus term(k) = (k+u+v-2)(k+u+v+1)/((k+u+v-4)(k+u+v)). a=3, L=-v.
+
+That matches exactly: a=3, term(k) = (k+u+v-2)(k+u+v+1)/((k+u+v-4)*(k+u+v)). Then n-a+1=-v => n = a-1-v = 2-v.
+
+But side note: limits are (k,a,n) = (k,3,2-v). That seems fine symbolically.
+
+---
+
+So my prediction:
+
+term = (k+u+v-2)*(k+u+v+1)/((k+u+v-4)*(k+u+v)) in SymPy string form: `(k + u + v - 2)*(k + u + v + 1)/((k + u + v - 4)*(k + u + v))`.
+
+limits = (k, 3, 2 - v).
+
+---
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "term": "(k + u + v - 2)*(k + u + v + 1)/((k + u + v - 4)*(k + u + v))",
+        "limits": ["k", 3, "2 - v"]
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

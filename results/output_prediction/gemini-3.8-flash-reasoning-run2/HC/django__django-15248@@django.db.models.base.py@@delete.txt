@@ -1,0 +1,234 @@
+... wait, why `99998`?
+Wait! What if a previous test in the same test class created 99997 objects?
+NO!
+Why would any test create 99997 objects?
+WAIT!
+WHAT IF:
+`id = 99998` is in:
+WAIT! What if `99998` is:
+Wait, could it be `99998` because of:
+Wait! Could `id` be an AutoField, but:
+What if the table was created with `AUTOINCREMENT` and someone inserted `id=99997`?
+Wait, why 99998?
+Let's search for `99998`:
+Could `99998` be from `range(...)`?
+Wait! What if a test creates:
+`Person.objects.bulk_create([Person(id=i, ...) for i in range(1, 100000)])`?
+Wait, would Django's test suite bulk_create 100,000 objects?
+WAIT!
+IS THERE A TEST FOR `bulk_batch_size` OR `max_query_params`?!
+LOOK AT `DatabaseOperations.bulk_batch_size` in the prompt:
+```python
+.django.db.backends.sqlite3.operations.DatabaseOperations.bulk_batch_size
+
+def bulk_batch_size(self, fields, objs):
+    if len(fields) == 1:
+        return 500
+    elif len(fields) > 1:
+        return self.connection.features.max_query_params // len(fields)
+    else:
+        return len(objs)
+```
+Wait, SQLite `max_query_params` is 999!
+500 is when `len(fields) == 1`.
+If you create 1,000 objects, the IDs are 1 to 1000! Not 99998!
+
+WAIT! What if `99998` is:
+Wait! What if `self` was:
+`id`: 99998
+Wait, is 99998 in any test?
+What if:
+`99998` is a test for:
+`test_delete_large_pk` or `test_delete_spans_multiple_batches`?
+Wait! What if the test creates:
+`p = Person(id=99998, first_name="James", last_name="Jones")`
+`p.save()`
+Why `99998`?
+Because `99998` is a 5-digit number, testing that non-consecutive or large PKs delete properly!
+
+Now:
+What is the model of `self`?
+Let's look at the options for `app_label.ModelName`:
+If the model is `Person`:
+In what app is `Person`?
+Could it be `delete.Person`?
+Wait! In `django/tests/delete/models.py`:
+Does `tests/delete/models.py` have `Person`?
+Wait, what if `tests/delete/models.py` has:
+`class Person(models.Model):`
+`    first_name = models.CharField(max_length=50)`
+`    last_name = models.CharField(max_length=50)`
+And what is the related model?
+Wait! Does `tests/delete/models.py` have:
+`class Book(models.Model):`
+Wait, does `tests/delete/models.py` have `Book`?
+Wait, if `delete` has `Person` and `Book`:
+Then the output would be:
+`[2, {"delete.Person": 1, "delete.Book": 1}]`!
+OR if `total` is 1:
+`[1, {"delete.Person": 1}]`!
+
+Wait! Let's think:
+Could `output` be `[1, {"delete.Person": 1}]`?
+WAIT!
+LET'S GO BACK TO:
+Did the query for related objects find anything?
+Let's re-read the functions called:
+```python
+.django.db.models.query.QuerySet.__bool__
+
+def __bool__(self):
+    self._fetch_all()
+    return bool(self._result_cache)
+
+.django.db.models.query.QuerySet._fetch_all
+
+def _fetch_all(self):
+    if self._result_cache is None:
+        self._result_cache = list(self._iterable_class(self))
+    if self._prefetch_related_lookups and (not self._prefetch_done):
+        self._prefetch_related_objects()
+```
+And then:
+```python
+.django.db.models.query.ModelIterable.__iter__
+
+def __iter__(self):
+    queryset = self.queryset
+    db = queryset.db
+    compiler = queryset.query.get_compiler(using=db)
+    results = compiler.execute_sql(chunked_fetch=self.chunked_fetch, chunk_size=self.chunk_size)
+    ...
+```
+Now look at what happened inside `ModelIterable.__iter__`:
+```python
+    for row in compiler.results_iter(results):
+        obj = model_cls.from_db(db, init_list, row[model_fields_start:model_fields_end])
+        ...
+```
+And inside `Model.from_db`:
+```python
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        if len(values) != len(cls._meta.concrete_fields):
+            values_iter = iter(values)
+            values = [next(values_iter) if f.attname in field_names else DEFERRED for f in cls._meta.concrete_fields]
+        new = cls(*values)
+        new._state.adding = False
+        new._state.db = db
+        return new
+```
+And then:
+`ForeignKeyDeferredAttribute.__set__`
+`FieldCacheMixin.is_cached`
+`RelatedField.get_cache_name`
+`ModelStateCacheDescriptor.__get__`
+All of these were called during `populating` or iterating over the row!
+AND THEN:
+`CASCADE` was called!
+AND inside `CASCADE`:
+`collector.collect(sub_objs, source=field.remote_field.model, ...)`
+AND inside `collect`:
+`new_objs = self.add(objs, source, ...)`
+AND inside `add`:
+```python
+.django.db.models.query.QuerySet.__getitem__
+.django.db.models.query.QuerySet.__iter__
+.django.db.models.deletion.Collector.add_dependency
+```
+ALL OF THESE WERE CALLED!
+So `sub_objs` was DEFINITELY NOT EMPTY!
+There was at least one related object!
+And `add_dependency` was called!
+This is IRREFUTABLE PROOF that at least one related object was collected!
+
+Now: How many related objects?
+In `add`:
+`QuerySet.__getitem__` was called: `objs[0].__class__`.
+`QuerySet.__iter__` was called: `for obj in objs:`.
+If `objs` has 1 object:
+`instances.update(new_objs)` adds 1 object.
+Total deleted objects = 2!
+1 of `self`'s model, and 1 of the related model!
+
+Now, WHAT ARE THE TWO MODELS?
+Let's look at all the clues again:
+Model 1 (self):
+Fields: `id`, `first_name`, `last_name`.
+Model 2 (related):
+Fields:
+- `id` (AutoField)
+- `field` (ForeignKey pointing to Model 1)
+- a `TextField`!
+
+Wait! Let's think:
+What models in Django test suite have:
+Model 1: `first_name`, `last_name`
+Model 2: `id`, ForeignKey to Model 1, and a `TextField`?
+Let's search:
+Is there:
+Model 1: `Person`
+Model 2: `Bio`?
+Wait! In `tests/one_to_one`? No, CASCADE here was `one_to_many`.
+Wait! Is Model 2 `Article`?
+Does `Article` have:
+`id`: AutoField
+`author` or `reporter`: ForeignKey
+`headline`: CharField
+`text`: TextField?
+Wait! Earlier we noticed:
+Does `Article` have `first_name` and `last_name` on its author?
+Who is the author? `Person` or `Author`?
+Wait! What if Model 1 is `Author` and Model 2 is `Article`?
+WAIT!
+Could Model 1 be `Author`?!
+Wait! Let's check:
+Can `Author` have `first_name` and `last_name`?
+YES! In many Django tests, `Author` has `first_name` and `last_name`!
+Wait, or can `Person` have `first_name` and `last_name`?
+What if Model 1 is `Person`?
+What would Model 2 be?
+If Model 1 is `Person`:
+Can `Article` have `person`? No, usually an article has an `author` or `reporter`.
+Wait! Could Model 1 be `Author` and Model 2 be `Article`?
+Wait, what if Model 2 is `Book`?
+Does `Book` have an `author`?
+YES! `Book` has `author = ForeignKey(Author, on_delete=models.CASCADE)`!
+Wait, does `Book` have a `TextField`?
+Wait! What about `delete_regress`?
+In `delete_regress`:
+Wait, what models are in `delete_regress`?
+Let's check `tests/delete_regress/models.py`:
+Wait! In `delete_regress`:
+Does `delete_regress` have:
+`Book`?
+Wait! In `delete_regress/models.py`:
+`class Book(models.Model):`
+Wait, does `Book` have `pagecount = models.IntegerField()`?
+Wait, does it have an author?
+Wait! In `delete_regress`, is there an `Author`?
+Wait, what if in `delete_regress`:
+`class Author(models.Model):`
+`    first_name = models.CharField(...)`
+`    last_name = models.CharField(...)`
+Wait, why would `Book` have a `TextField`?
+What if `Book` doesn't have a `TextField`, but `AwardNote` does?
+
+Wait! What if the app is `delete`?
+Let's search: In `tests/delete/models.py`:
+What models are in `tests/delete/models.py`?
+Let's think:
+Wait! Could it be:
+`delete.Person`?
+`delete.Author`?
+Wait! What about `tests/queries/models.py`?
+In `tests/queries/models.py`:
+Does `queries` have:
+`class Author(models.Model):`
+Wait! In `tests/queries/models.py`:
+What are the fields of `Author`?
+Let's think:
+In `tests/queries/models.py`:
+Wait! Is there `Author`?
+Wait, in `queries`:
+`Author

@@ -1,0 +1,127 @@
+[THOUGHT]
+The input's `limits` has only two entries, but `_eval_product` unpacks three names, `(k, a, n) = limits`. I assume the serialization dropped the symbol, so the limits are `(n, 1, oo)`: `k = n`, `a = 1`, `n = oo`. The term is `1 + n**(-2/3)`.
+
+Tracing the calls:
+
+1. **Top call, `term = 1 + n**(-2/3)`:** `k` is in the free symbols, so L31 is N. `a == n` is False (L36 N). `term` has no KroneckerDelta (L39 N). `dif = oo - 1 = oo` is not an Integer (L43 N). The term is not a polynomial in `n` (L46 N). It is an Add (L65 Y). `factor_terms(..., fraction=True)` gives a Mul, `n**(-2/3)*(n**(2/3)+1)` (L67 Y), so it recurses on that Mul.
+
+2. **Mul call:** The early checks are all N, and it is a Mul (L70 Y). Its args are processed in the loop:
+   - `n**(-2/3)`: this is a Pow (L89 Y). The base contains `n` (L90 N), and the exponent does not (L94 Y). It recurses on `n`:
+     - `n` is a polynomial (L46 Y). With one root `0` of multiplicity 1, `M = 1` is not less than the degree `1` (L59 N). It returns a non-None value.
+     - The result is not None (L97 Y), so it returns `p**exp`. In the Mul loop this gives L76 Y.
+   - `1 + n**(2/3)`: this is an Add (L65 Y). Factoring gives no Mul (L67 N), so it returns None. In the loop this gives L76 N and L78 Y, so it is included.
+   - Since `exclude` is non-empty, L81 is N and L83 is Y. It then computes `Product(1 + n**(2/3), (n, 1, oo)).doit()`. That evaluation goes through `_eval_product(1 + n**(2/3))`: L31 N, L36 N, L39 N, L43 N, L46 N, L65 Y, L67 N.
+
+Each branch's list is the sequence of outcomes across all encounters. Lines 100 and 105 are never reached, since the `Pow` branch (L89) is taken first for the Pow sub-term and the other paths return earlier.
+
+This trace assumes the Mul arguments come out in the order shown and that `Product.doit` reaches `_eval_product` only as described.
+[/THOUGHT]
+
+[ANSWER]
+1   from __future__ import print_function, division
+2   from sympy.tensor.indexed import Idx
+3   from sympy.core.mul import Mul
+4   from sympy.core.singleton import S
+5   from sympy.core.symbol import symbols
+6   from sympy.concrete.expr_with_intlimits import ExprWithIntLimits
+7   from sympy.core.exprtools import factor_terms
+8   from sympy.functions.elementary.exponential import exp, log
+9   from sympy.polys import quo, roots
+10  from sympy.simplify import powsimp
+11  from sympy.core.compatibility import range
+12  from sympy.concrete.summations import Sum
+13  from sympy.concrete.delta import deltaproduct, _has_simple_delta
+14  from sympy.concrete.summations import summation
+15  from sympy.functions import KroneckerDelta, RisingFactorial
+16  from sympy.simplify.simplify import product_simplify
+17  from sympy.concrete.summations import Sum
+18  
+19  
+20  
+21  class Product(ExprWithIntLimits):
+22      __slots__ = ['is_commutative']
+23      function = term
+24      def _eval_product(self, term, limits):
+25          from sympy.concrete.delta import deltaproduct, _has_simple_delta
+26          from sympy.concrete.summations import summation
+27          from sympy.functions import KroneckerDelta, RisingFactorial
+28  
+29          (k, a, n) = limits
+30  
+31          if k not in term.free_symbols: ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+32              if (term - 1).is_zero:
+33                  return S.One
+34              return term**(n - a + 1)
+35  
+36          if a == n: ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+37              return term.subs(k, a)
+38  
+39          if term.has(KroneckerDelta) and _has_simple_delta(term, limits[0]): ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+40              return deltaproduct(term, limits)
+41  
+42          dif = n - a
+43          if dif.is_Integer: ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+44              return Mul(*[term.subs(k, a + i) for i in range(dif + 1)])
+45  
+46          elif term.is_polynomial(k): ## [BRANCH]taken=['N', 'N', 'N', 'Y', 'N', 'N'][/BRANCH]
+47              poly = term.as_poly(k)
+48  
+49              A = B = Q = S.One
+50  
+51              all_roots = roots(poly)
+52  
+53              M = 0
+54              for r, m in all_roots.items():
+55                  M += m
+56                  A *= RisingFactorial(a - r, n - a + 1)**m
+57                  Q *= (n - r)**m
+58  
+59              if M < poly.degree(): ## [BRANCH]taken=['N'][/BRANCH]
+60                  arg = quo(poly, Q.as_poly(k))
+61                  B = self.func(arg, (k, a, n)).doit()
+62  
+63              return poly.LC()**(n - a + 1) * A * B
+64  
+65          elif term.is_Add: ## [BRANCH]taken=['Y', 'N', 'N', 'Y', 'Y'][/BRANCH]
+66              factored = factor_terms(term, fraction=True)
+67              if factored.is_Mul: ## [BRANCH]taken=['Y', 'N', 'N'][/BRANCH]
+68                  return self._eval_product(factored, (k, a, n))
+69  
+70          elif term.is_Mul: ## [BRANCH]taken=['Y', 'N'][/BRANCH]
+71              exclude, include = [], []
+72  
+73              for t in term.args:
+74                  p = self._eval_product(t, (k, a, n))
+75  
+76                  if p is not None: ## [BRANCH]taken=['Y', 'N'][/BRANCH]
+77                      exclude.append(p)
+78                  else: ## [BRANCH]taken=['Y'][/BRANCH]
+79                      include.append(t)
+80  
+81              if not exclude: ## [BRANCH]taken=['N'][/BRANCH]
+82                  return None
+83              else: ## [BRANCH]taken=['Y'][/BRANCH]
+84                  arg = term._new_rawargs(*include)
+85                  A = Mul(*exclude)
+86                  B = self.func(arg, (k, a, n)).doit()
+87                  return A * B
+88  
+89          elif term.is_Pow: ## [BRANCH]taken=['Y'][/BRANCH]
+90              if not term.base.has(k): ## [BRANCH]taken=['N'][/BRANCH]
+91                  s = summation(term.exp, (k, a, n))
+92  
+93                  return term.base**s
+94              elif not term.exp.has(k): ## [BRANCH]taken=['Y'][/BRANCH]
+95                  p = self._eval_product(term.base, (k, a, n))
+96  
+97                  if p is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+98                      return p**term.exp
+99  
+100         elif isinstance(term, Product): ## [BRANCH]taken=[][/BRANCH]
+101             evaluated = term.doit()
+102             f = self._eval_product(evaluated, limits)
+103             if f is None:
+104                 return self.func(evaluated, limits)
+105             else: ## [BRANCH]taken=[][/BRANCH]
+106                 return f
+[/ANSWER]

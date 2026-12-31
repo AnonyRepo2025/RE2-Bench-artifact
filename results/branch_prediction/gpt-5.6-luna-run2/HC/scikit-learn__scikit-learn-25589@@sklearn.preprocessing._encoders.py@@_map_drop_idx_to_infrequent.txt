@@ -1,0 +1,472 @@
+[THOUGHT]
+The method checks `if not self._infrequent_enabled`. Since `_infrequent_enabled` is `false`, `not false` is true, so the branch is taken once.
+[/THOUGHT]
+
+[ANSWER]
+1 import numbers
+2 from numbers import Integral, Real
+3 import warnings
+4 import numpy as np
+5 from scipy import sparse
+6 from ..base import BaseEstimator, TransformerMixin, OneToOneFeatureMixin
+7 from ..utils import check_array, is_scalar_nan, _safe_indexing
+8 from ..utils.validation import check_is_fitted
+9 from ..utils.validation import _check_feature_names_in
+10 from ..utils._param_validation import Interval, StrOptions, Hidden
+11 from ..utils._mask import _get_mask
+12 from ..utils._encode import _encode, _check_unknown, _unique, _get_counts
+13 
+14 __all__ = ["OneHotEncoder", "OrdinalEncoder"]
+15 
+16 class OneHotEncoder(_BaseEncoder):
+17 
+18     _parameter_constraints: dict = {
+19         "categories": [StrOptions({"auto"}), list],
+20         "drop": [StrOptions({"first", "if_binary"}), "array-like", None],
+21         "dtype": "no_validation",
+22         "handle_unknown": [StrOptions({"error", "ignore", "infrequent_if_exist"})],
+23         "max_categories": [Interval(Integral, 1, None, closed="left"), None],
+24         "min_frequency": [
+25             Interval(Integral, 1, None, closed="left"),
+26             Interval(Real, 0, 1, closed="neither"),
+27             None,
+28         ],
+29         "sparse": [Hidden(StrOptions({"deprecated"})), "boolean"],
+30         "sparse_output": ["boolean"],
+31         "feature_name_combiner": [StrOptions({"concat"}), callable],
+32     }
+33 
+34     def __init__(
+35         self,
+36         *,
+37         categories="auto",
+38         drop=None,
+39         sparse="deprecated",
+40         sparse_output=True,
+41         dtype=np.float64,
+42         handle_unknown="error",
+43         min_frequency=None,
+44         max_categories=None,
+45         feature_name_combiner="concat",
+46     ):
+47         self.categories = categories
+48         self.sparse = sparse
+49         self.sparse_output = sparse_output
+50         self.dtype = dtype
+51         self.handle_unknown = handle_unknown
+52         self.drop = drop
+53         self.min_frequency = min_frequency
+54         self.max_categories = max_categories
+55         self.feature_name_combiner = feature_name_combiner
+56 
+57     @property
+58     def infrequent_categories_(self):
+59         infrequent_indices = self._infrequent_indices
+60         return [
+61             None if indices is None else category[indices]
+62             for category, indices in zip(self.categories_, infrequent_indices)
+63         ]
+64 
+65     def _check_infrequent_enabled(self):
+66         self._infrequent_enabled = (
+67             self.max_categories is not None and self.max_categories >= 1
+68         ) or self.min_frequency is not None
+69 
+70     def _map_drop_idx_to_infrequent(self, feature_idx, drop_idx):
+71         if not self._infrequent_enabled: ## [BRANCH]taken=['Y'][/BRANCH]
+72             return drop_idx
+73 
+74         default_to_infrequent = self._default_to_infrequent_mappings[feature_idx]
+75         if default_to_infrequent is None:
+76             return drop_idx
+77 
+78         infrequent_indices = self._infrequent_indices[feature_idx]
+79         if infrequent_indices is not None and drop_idx in infrequent_indices:
+80             categories = self.categories_[feature_idx]
+81             raise ValueError(
+82                 f"Unable to drop category {categories[drop_idx]!r} from feature"
+83                 f" {feature_idx} because it is infrequent"
+84             )
+85         return default_to_infrequent[drop_idx]
+86 
+87     def _set_drop_idx(self):
+88         if self.drop is None:
+89             drop_idx_after_grouping = None
+90         elif isinstance(self.drop, str):
+91             if self.drop == "first":
+92                 drop_idx_after_grouping = np.zeros(len(self.categories_), dtype=object)
+93             elif self.drop == "if_binary":
+94                 n_features_out_no_drop = [len(cat) for cat in self.categories_]
+95                 if self._infrequent_enabled:
+96                     for i, infreq_idx in enumerate(self._infrequent_indices):
+97                         if infreq_idx is None:
+98                             continue
+99                         n_features_out_no_drop[i] -= infreq_idx.size - 1
+100 
+101                 drop_idx_after_grouping = np.array(
+102                     [
+103                         0 if n_features_out == 2 else None
+104                         for n_features_out in n_features_out_no_drop
+105                     ],
+106                     dtype=object,
+107                 )
+108 
+109         else:
+110             drop_array = np.asarray(self.drop, dtype=object)
+111             droplen = len(drop_array)
+112             if droplen != len(self.categories_):
+113                 msg = (
+114                     "`drop` should have length equal to the number "
+115                     "of features ({}), got {}"
+116                 )
+117                 raise ValueError(msg.format(len(self.categories_), droplen))
+118             missing_drops = []
+119             drop_indices = []
+120             for feature_idx, (drop_val, cat_list) in enumerate(
+121                 zip(drop_array, self.categories_)
+122             ):
+123                 if not is_scalar_nan(drop_val):
+124                     drop_idx = np.where(cat_list == drop_val)[0]
+125                     if drop_idx.size:
+126                         drop_indices.append(
+127                             self._map_drop_idx_to_infrequent(feature_idx, drop_idx[0])
+128                         )
+129                     else:
+130                         missing_drops.append((feature_idx, drop_val))
+131                     continue
+132 
+133                 for cat_idx, cat in enumerate(cat_list):
+134                     if is_scalar_nan(cat):
+135                         drop_indices.append(
+136                             self._map_drop_idx_to_infrequent(feature_idx, cat_idx)
+137                         )
+138                         break
+139                 else:
+140                     missing_drops.append((feature_idx, drop_val))
+141 
+142             if any(missing_drops):
+143                 msg = (
+144                     "The following categories were supposed to be "
+145                     "dropped, but were not found in the training "
+146                     "data.\n{}".format(
+147                         "\n".join(
+148                             [
+149                                 "Category: {}, Feature: {}".format(c, v)
+150                                 for c, v in missing_drops
+151                             ]
+152                         )
+153                     )
+154                 )
+155                 raise ValueError(msg)
+156             drop_idx_after_grouping = np.array(drop_indices, dtype=object)
+157 
+158         self._drop_idx_after_grouping = drop_idx_after_grouping
+159 
+160         if not self._infrequent_enabled or drop_idx_after_grouping is None:
+161             self.drop_idx_ = self._drop_idx_after_grouping
+162         else:
+163             drop_idx_ = []
+164             for feature_idx, drop_idx in enumerate(drop_idx_after_grouping):
+165                 default_to_infrequent = self._default_to_infrequent_mappings[
+166                     feature_idx
+167                 ]
+168                 if drop_idx is None or default_to_infrequent is None:
+169                     orig_drop_idx = drop_idx
+170                 else:
+171                     orig_drop_idx = np.flatnonzero(default_to_infrequent == drop_idx)[0]
+172 
+173                 drop_idx_.append(orig_drop_idx)
+174 
+175             self.drop_idx_ = np.asarray(drop_idx_, dtype=object)
+176 
+177     def _identify_infrequent(self, category_count, n_samples, col_idx):
+178         if isinstance(self.min_frequency, numbers.Integral):
+179             infrequent_mask = category_count < self.min_frequency
+180         elif isinstance(self.min_frequency, numbers.Real):
+181             min_frequency_abs = n_samples * self.min_frequency
+182             infrequent_mask = category_count < min_frequency_abs
+183         else:
+184             infrequent_mask = np.zeros(category_count.shape[0], dtype=bool)
+185 
+186         n_current_features = category_count.size - infrequent_mask.sum() + 1
+187         if self.max_categories is not None and self.max_categories < n_current_features:
+188             smallest_levels = np.argsort(category_count, kind="mergesort")[
+189                 : -self.max_categories + 1
+190             ]
+191             infrequent_mask[smallest_levels] = True
+192 
+193         output = np.flatnonzero(infrequent_mask)
+194         return output if output.size > 0 else None
+195 
+196     def _fit_infrequent_category_mapping(self, n_samples, category_counts):
+197         self._infrequent_indices = [
+198             self._identify_infrequent(category_count, n_samples, col_idx)
+199             for col_idx, category_count in enumerate(category_counts)
+200         ]
+201 
+202         self._default_to_infrequent_mappings = []
+203 
+204         for cats, infreq_idx in zip(self.categories_, self._infrequent_indices):
+205             if infreq_idx is None:
+206                 self._default_to_infrequent_mappings.append(None)
+207                 continue
+208 
+209             n_cats = len(cats)
+210             mapping = np.empty(n_cats, dtype=np.int64)
+211             n_infrequent_cats = infreq_idx.size
+212 
+213             n_frequent_cats = n_cats - n_infrequent_cats
+214             mapping[infreq_idx] = n_frequent_cats
+215 
+216             frequent_indices = np.setdiff1d(np.arange(n_cats), infreq_idx)
+217             mapping[frequent_indices] = np.arange(n_frequent_cats)
+218 
+219             self._default_to_infrequent_mappings.append(mapping)
+220 
+221     def _map_infrequent_categories(self, X_int, X_mask):
+222         if not self._infrequent_enabled:
+223             return
+224 
+225         for col_idx in range(X_int.shape[1]):
+226             infrequent_idx = self._infrequent_indices[col_idx]
+227             if infrequent_idx is None:
+228                 continue
+229 
+230             X_int[~X_mask[:, col_idx], col_idx] = infrequent_idx[0]
+231             if self.handle_unknown == "infrequent_if_exist":
+232                 X_mask[:, col_idx] = True
+233 
+234         for i, mapping in enumerate(self._default_to_infrequent_mappings):
+235             if mapping is None:
+236                 continue
+237             X_int[:, i] = np.take(mapping, X_int[:, i])
+238 
+239     def _compute_transformed_categories(self, i, remove_dropped=True):
+240         cats = self.categories_[i]
+241 
+242         if self._infrequent_enabled:
+243             infreq_map = self._default_to_infrequent_mappings[i]
+244             if infreq_map is not None:
+245                 frequent_mask = infreq_map < infreq_map.max()
+246                 infrequent_cat = "infrequent_sklearn"
+247                 cats = np.concatenate(
+248                     (cats[frequent_mask], np.array([infrequent_cat], dtype=object))
+249                 )
+250 
+251         if remove_dropped:
+252             cats = self._remove_dropped_categories(cats, i)
+253         return cats
+254 
+255     def _remove_dropped_categories(self, categories, i):
+256         if (
+257             self._drop_idx_after_grouping is not None
+258             and self._drop_idx_after_grouping[i] is not None
+259         ):
+260             return np.delete(categories, self._drop_idx_after_grouping[i])
+261         return categories
+262 
+263     def _compute_n_features_outs(self):
+264         output = [len(cats) for cats in self.categories_]
+265 
+266         if self._drop_idx_after_grouping is not None:
+267             for i, drop_idx in enumerate(self._drop_idx_after_grouping):
+268                 if drop_idx is not None:
+269                     output[i] -= 1
+270 
+271         if not self._infrequent_enabled:
+272             return output
+273 
+274         for i, infreq_idx in enumerate(self._infrequent_indices):
+275             if infreq_idx is None:
+276                 continue
+277             output[i] -= infreq_idx.size - 1
+278 
+279         return output
+280 
+281     def fit(self, X, y=None):
+282         self._validate_params()
+283 
+284         if self.sparse != "deprecated":
+285             warnings.warn(
+286                 "`sparse` was renamed to `sparse_output` in version 1.2 and "
+287                 "will be removed in 1.4. `sparse_output` is ignored unless you "
+288                 "leave `sparse` to its default value.",
+289                 FutureWarning,
+290             )
+291             self.sparse_output = self.sparse
+292 
+293         self._check_infrequent_enabled()
+294 
+295         fit_results = self._fit(
+296             X,
+297             handle_unknown=self.handle_unknown,
+298             force_all_finite="allow-nan",
+299             return_counts=self._infrequent_enabled,
+300         )
+301         if self._infrequent_enabled:
+302             self._fit_infrequent_category_mapping(
+303                 fit_results["n_samples"], fit_results["category_counts"]
+304             )
+305         self._set_drop_idx()
+306         self._n_features_outs = self._compute_n_features_outs()
+307         return self
+308 
+309     def transform(self, X):
+310         check_is_fitted(self)
+311         warn_on_unknown = self.drop is not None and self.handle_unknown in {
+312             "ignore",
+313             "infrequent_if_exist",
+314         }
+315         X_int, X_mask = self._transform(
+316             X,
+317             handle_unknown=self.handle_unknown,
+318             force_all_finite="allow-nan",
+319             warn_on_unknown=warn_on_unknown,
+320         )
+321         self._map_infrequent_categories(X_int, X_mask)
+322 
+323         n_samples, n_features = X_int.shape
+324 
+325         if self._drop_idx_after_grouping is not None:
+326             to_drop = self._drop_idx_after_grouping.copy()
+327             keep_cells = X_int != to_drop
+328             for i, cats in enumerate(self.categories_):
+329                 if to_drop[i] is None:
+330                     to_drop[i] = len(cats)
+331 
+332             to_drop = to_drop.reshape(1, -1)
+333             X_int[X_int > to_drop] -= 1
+334             X_mask &= keep_cells
+335 
+336         mask = X_mask.ravel()
+337         feature_indices = np.cumsum([0] + self._n_features_outs)
+338         indices = (X_int + feature_indices[:-1]).ravel()[mask]
+339 
+340         indptr = np.empty(n_samples + 1, dtype=int)
+341         indptr[0] = 0
+342         np.sum(X_mask, axis=1, out=indptr[1:], dtype=indptr.dtype)
+343         np.cumsum(indptr[1:], out=indptr[1:])
+344         data = np.ones(indptr[-1])
+345 
+346         out = sparse.csr_matrix(
+347             (data, indices, indptr),
+348             shape=(n_samples, feature_indices[-1]),
+349             dtype=self.dtype,
+350         )
+351         if not self.sparse_output:
+352             return out.toarray()
+353         else:
+354             return out
+355 
+356     def inverse_transform(self, X):
+357         check_is_fitted(self)
+358         X = check_array(X, accept_sparse="csr")
+359 
+360         n_samples, _ = X.shape
+361         n_features = len(self.categories_)
+362 
+363         n_features_out = np.sum(self._n_features_outs)
+364 
+365         msg = (
+366             "Shape of the passed X data is not correct. Expected {0} columns, got {1}."
+367         )
+368         if X.shape[1] != n_features_out:
+369             raise ValueError(msg.format(n_features_out, X.shape[1]))
+370 
+371         transformed_features = [
+372             self._compute_transformed_categories(i, remove_dropped=False)
+373             for i, _ in enumerate(self.categories_)
+374         ]
+375 
+376         dt = np.result_type(*[cat.dtype for cat in transformed_features])
+377         X_tr = np.empty((n_samples, n_features), dtype=dt)
+378 
+379         j = 0
+380         found_unknown = {}
+381 
+382         if self._infrequent_enabled:
+383             infrequent_indices = self._infrequent_indices
+384         else:
+385             infrequent_indices = [None] * n_features
+386 
+387         for i in range(n_features):
+388             cats_wo_dropped = self._remove_dropped_categories(
+389                 transformed_features[i], i
+390             )
+391             n_categories = cats_wo_dropped.shape[0]
+392 
+393             if n_categories == 0:
+394                 X_tr[:, i] = self.categories_[i][self._drop_idx_after_grouping[i]]
+395                 j += n_categories
+396                 continue
+397             sub = X[:, j : j + n_categories]
+398             labels = np.asarray(sub.argmax(axis=1)).flatten()
+399             X_tr[:, i] = cats_wo_dropped[labels]
+400 
+401             if self.handle_unknown == "ignore" or (
+402                 self.handle_unknown == "infrequent_if_exist"
+403                 and infrequent_indices[i] is None
+404             ):
+405                 unknown = np.asarray(sub.sum(axis=1) == 0).flatten()
+406                 if unknown.any():
+407                     if (
+408                         self._drop_idx_after_grouping is None
+409                         or self._drop_idx_after_grouping[i] is None
+410                     ):
+411                         found_unknown[i] = unknown
+412                     else:
+413                         X_tr[unknown, i] = self.categories_[i][
+414                             self._drop_idx_after_grouping[i]
+415                         ]
+416             else:
+417                 dropped = np.asarray(sub.sum(axis=1) == 0).flatten()
+418                 if dropped.any():
+419                     if self._drop_idx_after_grouping is None:
+420                         all_zero_samples = np.flatnonzero(dropped)
+421                         raise ValueError(
+422                             f"Samples {all_zero_samples} can not be inverted "
+423                             "when drop=None and handle_unknown='error' "
+424                             "because they contain all zeros"
+425                         )
+426                     drop_idx = self._drop_idx_after_grouping[i]
+427                     X_tr[dropped, i] = transformed_features[i][drop_idx]
+428 
+429             j += n_categories
+430 
+431         if found_unknown:
+432             if X_tr.dtype != object:
+433                 X_tr = X_tr.astype(object)
+434 
+435             for idx, mask in found_unknown.items():
+436                 X_tr[mask, idx] = None
+437 
+438         return X_tr
+439 
+440     def get_feature_names_out(self, input_features=None):
+441         check_is_fitted(self)
+442         input_features = _check_feature_names_in(self, input_features)
+443         cats = [
+444             self._compute_transformed_categories(i)
+445             for i, _ in enumerate(self.categories_)
+446         ]
+447 
+448         name_combiner = self._check_get_feature_name_combiner()
+449         feature_names = []
+450         for i in range(len(cats)):
+451             names = [name_combiner(input_features[i], t) for t in cats[i]]
+452             feature_names.extend(names)
+453 
+454         return np.array(feature_names, dtype=object)
+455 
+456     def _check_get_feature_name_combiner(self):
+457         if self.feature_name_combiner == "concat":
+458             return lambda feature, category: feature + "_" + str(category)
+459         else:
+460             dry_run_combiner = self.feature_name_combiner("feature", "category")
+461             if not isinstance(dry_run_combiner, str):
+462                 raise TypeError(
+463                     "When `feature_name_combiner` is a callable, it should return a "
+464                     f"Python string. Got {type(dry_run_combiner)} instead."
+465                 )
+466             return self.feature_name_combiner
+467 [/ANSWER]

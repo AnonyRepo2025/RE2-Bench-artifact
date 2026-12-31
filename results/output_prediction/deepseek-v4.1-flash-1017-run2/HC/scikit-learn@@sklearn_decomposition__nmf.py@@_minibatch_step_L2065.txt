@@ -1,0 +1,271 @@
+We need to predict the return value of `_minibatch_step`, which is `batch_cost`. Let's follow it step by step.
+
+---
+
+**Given:**
+- `X` shape = (5, 2), values:
+```
+[[ 4.,  6.],
+ [ 3.,  7.],
+ [ 2.,  8.],
+ [ 1.,  9.],
+ [ 0., 10.]]
+```
+- `W` shape = (5, 2)
+- `H` shape = (2, 2)
+- `update_H` = True
+- `beta_loss` = "frobenius" → `_beta_loss` = 2.
+- `alpha_W=0`, `alpha_H=0`, `l1_ratio=0.0` → all regularization terms zero via `_compute_regularization`.
+
+---
+
+### Step 1 — `_compute_regularization`
+- `n_samples=5`, `n_features=2`
+- `alpha_W=0, alpha_H=0`
+- Therefore:
+  - `l1_reg_W=0`, `l1_reg_H=0`, `l2_reg_W=0`, `l2_reg_H=0`
+
+---
+
+### Step 2 — W update
+- `fresh_restarts=False` and `W` is not None → use `_multiplicative_update_w` (no fresh restarts)
+- `beta_loss=2` case:
+  - `XHt = X @ H.T`
+  - `numerator = XHt` (copy not needed since update_H=True? Actually update_H=True means avoid copy — they assign reference)
+  - `HHt = H @ H.T`
+  - `denominator = W @ HHt`
+  - Then denominator += l1_reg_W (0), denominator += l2_reg_W*W (0) → unchanged
+  - division, gamma=1 → no power change.
+  - Done.
+
+Let’s compute explicitly:
+
+**Compute HHt:**
+H = [[1.16158817, 4.16211863],
+     [0.91598555, 5.22460419]]
+
+HHt[0,0] = 1.16158817^2 + 4.16211863^2 = 1.349288 + 17.323232 ≈ 18.67252  
+HHt[0,1] = 1.16158817*0.91598555 + 4.16211863*5.22460419  
+= 1.064 + 21.738 ≈ 22.802  
+HHt[1,0] = same as [0,1] = 22.802  
+HHt[1,1] = 0.91598555^2 + 5.22460419^2 = 0.839 + 27.296 ≈ 28.135  
+
+So HHt ≈ [[18.6725, 22.802], [22.802, 28.135]]
+
+**Compute XHt:**
+X shape (5,2), H.T shape (2,2):
+
+Row0 X=[4,6]: XHt[0] = [4*1.161588 + 6*0.9159855, 4*4.1621186 + 6*5.2246042]  
+= [4.64635 + 5.49591, 16.64847 + 31.34763]  
+= [10.14226, 47.9961]
+
+Row1 X=[3,7]:  
+= [3*1.161588 + 7*0.9159855, 3*4.1621186 + 7*5.2246042]  
+= [3.48476 + 6.4119, 12.48636 + 36.57223]  
+= [9.89666, 49.05859]
+
+Row2 X=[2,8]:  
+= [2*1.161588 + 8*0.9159855, 2*4.1621186 + 8*5.2246042]  
+= [2.32318 + 7.32788, 8.32424 + 41.79683]  
+= [9.65106, 50.12107]
+
+Row3 X=[1,9]:  
+= [1.161588 + 9*0.9159855, 4.1621186 + 9*5.2246042]  
+= [1.161588 + 8.24387, 4.16212 + 47.02144]  
+= [9.40546, 51.18356]
+
+Row4 X=[0,10]:  
+= [0 + 10*0.9159855, 0 + 10*5.2246042]  
+= [9.159855, 52.24604]
+
+So XHt = numerator:
+[[10.14226, 47.9961],
+ [9.89666, 49.05859],
+ [9.65106, 50.12107],
+ [9.40546, 51.18356],
+ [9.159855, 52.24604]]
+
+---
+
+**Compute denominator = W @ HHt**
+
+W = [[0.71426555, 0.68671821],
+     [1.1039895, 0.51585613],
+     [1.76682158, 0.11666063],
+     [0.5354431, 1.26516297],
+     [0.6186091, 1.34340944]]
+
+For row0:
+denom[0,0] = 0.71426555*18.6725 + 0.68671821*22.802  
+= 13.343 + 15.655 ≈ 28.998  
+denom[0,1] = 0.71426555*22.802 + 0.68671821*28.135  
+= 16.286 + 19.317 ≈ 35.603
+
+Row1:
+denom[1,0] = 1.1039895*18.6725 + 0.51585613*22.802  
+= 20.615 + 11.762 ≈ 32.377  
+denom[1,1] = 1.1039895*22.802 + 0.51585613*28.135  
+= 25.172 + 14.512 ≈ 39.684
+
+Row2:
+denom[2,0] = 1.76682158*18.6725 + 0.11666063*22.802  
+= 33.008 + 2.660 ≈ 35.668  
+denom[2,1] = 1.76682158*22.802 + 0.11666063*28.135  
+= 40.282 + 3.282 ≈ 43.564
+
+Row3:
+denom[3,0] = 0.5354431*18.6725 + 1.26516297*22.802  
+= 9.999 + 28.849 ≈ 38.848  
+denom[3,1] = 0.5354431*22.802 + 1.26516297*28.135  
+= 12.213 + 35.595 ≈ 47.808
+
+Row4:
+denom[4,0] = 0.6186091*18.6725 + 1.34340944*22.802  
+= 11.548 + 30.636 ≈ 42.184  
+denom[4,1] = 0.6186091*22.802 + 1.34340944*28.135  
+= 14.103 + 37.790 ≈ 51.893
+
+denominator ≈  
+[[28.998, 35.603],
+ [32.377, 39.684],
+ [35.668, 43.564],
+ [38.848, 47.808],
+ [42.184, 51.893]]
+
+---
+
+**Division numerator/denominator**:
+Row0: [10.14226/28.998, 47.9961/35.603] ≈ [0.34975, 1.34806]
+Row1: [9.89666/32.377, 49.05859/39.684] ≈ [0.30568, 1.23619]
+Row2: [9.65106/35.668, 50.12107/43.564] ≈ [0.27058, 1.15027]
+Row3: [9.40546/38.848, 51.18356/47.808] ≈ [0.24211, 1.07056]
+Row4: [9.159855/42.184, 52.24604/51.893] ≈ [0.21716, 1.00685]
+
+W_new = W * delta_W, but we only need batch_cost later; but first, check if `beta_loss < 1`? beta_loss=2 > 1, so no zeroing.
+
+---
+
+### Step 3 — compute batch_cost BEFORE update_H? Wait in code, batch_cost is computed after updating W but before update_H. Let's check:
+
+Code:
+```
+if fresh_restarts... else: update W
+if beta_loss < 1: zero small W
+batch_cost = (beta_divergence + reg terms)/batch_size
+if update_H: update H
+return batch_cost
+```
+
+So batch_cost is computed after W update but before H update. Good.
+
+So we need W after update (before H update) and H (unchanged from input at this point). H still the original since update_H not done yet.
+
+Beta divergence for beta=2: frobenius.
+
+`_beta_divergence(X, W_new, H, beta=2)` = squared_norm(X - W_new @ H)/2.
+
+---
+
+But maybe it's faster to compute from formula:  
+For beta=2 and not sparse: res = 0.5 * ||X - WH||_F^2.
+
+Also reg terms zero.
+
+Batch size in input = X.shape[0]=5.
+
+So batch_cost = (res + 0)/5.
+
+---
+
+Compute WH = W_new @ H:
+
+First get W_new = W * delta_W computed earlier.
+
+Row0 W_new: [0.71426555*0.34975, 0.68671821*1.34806]  
+= [0.24986, 0.92574]
+
+Row1: [1.1039895*0.30568, 0.51585613*1.23619]  
+= [0.33752, 0.63773]
+
+Row2: [1.76682158*0.27058, 0.11666063*1.15027]  
+= [0.47799, 0.13419]
+
+Row3: [0.5354431*0.24211, 1.26516297*1.07056]  
+= [0.12966, 1.35440]
+
+Row4: [0.6186091*0.21716, 1.34340944*1.00685]  
+= [0.13431, 1.35260]
+
+---
+
+WH = W_new @ H:
+
+H = [[1.16158817, 4.16211863],
+     [0.91598555, 5.22460419]]
+
+Row0: [0.24986*1.161588 + 0.92574*0.9159855, 0.24986*4.1621186 + 0.92574*5.2246042]  
+= [0.29030 + 0.84797, 1.04010 + 4.83639]  
+= [1.13827, 5.87649]
+
+Row1: [0.33752*1.161588 + 0.63773*0.9159855, 0.33752*4.1621186 + 0.63773*5.2246042]  
+= [0.39203 + 0.58413, 1.40443 + 3.33216]  
+= [0.97616, 4.73659]
+
+Row2: [0.47799*1.161588 + 0.13419*0.9159855, 0.47799*4.1621186 + 0.13419*5.2246042]  
+= [0.55526 + 0.12291, 1.98939 + 0.70115]  
+= [0.67817, 2.69054]
+
+Row3: [0.12966*1.161588 + 1.35440*0.9159855, 0.12966*4.1621186 + 1.35440*5.2246042]  
+= [0.15061 + 1.24051, 0.53965 + 7.07619]  
+= [1.39112, 7.61584]
+
+Row4: [0.13431*1.161588 + 1.35260*0.9159855, 0.13431*4.1621186 + 1.35260*5.2246042]  
+= [0.15602 + 1.23895, 0.55900 + 7.06679]  
+= [1.39497, 7.62579]
+
+---
+
+Now X - WH:
+
+Row0: [4-1.13827, 6-5.87649] = [2.86173, 0.12351]  
+Square sum = 8.1895 + 0.01525 ≈ 8.20475
+
+Row1: [3-0.97616, 7-4.73659] = [2.02384, 2.26341]  
+Sq sum = 4.09593 + 5.12302 ≈ 9.21895
+
+Row2: [2-0.67817, 8-2.69054] = [1.32183, 5.30946]  
+Sq sum = 1.74724 + 28.19038 ≈ 29.93762
+
+Row3: [1-1.39112, 9-7.61584] = [-0.39112, 1.38416]  
+Sq sum = 0.15298 + 1.91590 ≈ 2.06888
+
+Row4: [0-1.39497, 10-7.62579] = [-1.39497, 2.37421]  
+Sq sum = 1.94594 + 5.63688 ≈ 7.58282
+
+Total squared norm = 8.20475 + 9.21895 + 29.93762 + 2.06888 + 7.58282 ≈ 57.01302
+
+res = 0.5 * total ≈ 28.50651
+
+batch_cost = res / 5 = 5.70130
+
+Looks like ~5.7, matches scale we'd expect.
+
+---
+
+But in real code there are rounding and float operations, this should come around 5.70.
+
+We'll approximate batch_cost ≈ 5.7013.
+
+---
+
+**Final output**: just output batch_cost value (returned by `_minibatch_step`).
+
+---
+
+[OUTPUT]
+```
+{
+    "output": 5.7013
+}
+```
+[/OUTPUT]

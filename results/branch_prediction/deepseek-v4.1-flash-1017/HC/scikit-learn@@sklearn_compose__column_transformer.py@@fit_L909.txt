@@ -1,0 +1,672 @@
+[THOUGHT]
+Let me trace the execution of `fit` step by step.
+
+`fit(X, y=None, **params)`:
+1. `_raise_for_params(params, self, 'fit')` - no branches tracked.
+2. `self.fit_transform(X, y=y, **params)` calls fit_transform.
+
+`fit_transform(X, y=None, **params)`:
+- Line 232: `if self.force_int_remainder_cols != 'deprecated':` — value is 'deprecated' so condition is False → 'N'
+- Line 234-239: validate_data, _check_X, _validate_transformers, _num_samples, _validate_column_callables, _validate_remainder.
+
+`_validate_transformers`:
+- Line 80: `if not self.transformers:` — transformers is non-empty → False → 'N'
+- Line 85: `if t in ('drop', 'passthrough'):` — t = "Trans()" not drop/passthrough → False → 'N'
+
+`_validate_column_callables`:
+- Line 94: `if callable(columns):` — columns = 0, not callable → False → 'N'
+
+`_validate_remainder` — no branches.
+
+Back in fit_transform:
+- Line 240: `if _routing_enabled():` — typically False by default → 'N'
+- Line 242 (else): taken → 'Y'
+- routed_params = self._get_empty_routing()
+
+`_get_empty_routing`:
+- call `self._iter(fitted=False, column_as_labels=False, skip_drop=True, skip_empty_columns=True)`
+
+`_iter(fitted=False, column_as_labels=False, skip_drop=True, skip_empty_columns=True)`:
+- Line 59: `if fitted:` — False → 'N'
+- Line 61 (else): taken → 'Y'
+- Line 63: `if self._remainder[2]:` — remainder = ('remainder','drop',[1]), [2]=[1] truthy → True → 'Y'
+- Loop over transformers: [('trans','Trans()',0), ('remainder','drop',[1])]
+  - For 'trans': line 67 `if skip_drop and trans == 'drop':` — skip_drop=True, trans != 'drop' → False → 'N'
+  - line 69 `if skip_empty_columns and _is_empty_column_selection(columns):` — columns=0, not empty → False → 'N'
+  - line 71 `if column_as_labels:` — False → 'N'
+  - yield
+  - For 'remainder': line 67 `if skip_drop and trans == 'drop':` — trans='drop', skip_drop=True → True → 'Y'
+  - continue
+
+Back in fit_transform:
+- Line 244: calls `_call_func_on_transformers(X, y, _fit_transform_one, column_as_labels=False, routed_params=routed_params)`
+
+`_call_func_on_transformers`:
+- Line 201: `if func is _fit_transform_one:` — True → 'Y'
+- Line 203 (else skipped)
+- Line 205: `transformers = list(self._iter(fitted=False, column_as_labels=False, skip_drop=True, skip_empty_columns=True))`
+
+`_iter(fitted=False, ...)` again:
+- Line 59: `if fitted:` — False → 'N'
+- Line 61: else → 'Y'
+- Line 63: `if self._remainder[2]:` — True → 'Y'
+- Loop:
+  - 'trans': line 67 False → 'N'; line 69 False → 'N'; line 71 False → 'N'
+  - 'remainder': line 67 True → 'Y'; continue
+
+So transformers = [('trans', 'Trans()', 0, weight)]
+
+- Loop over transformers, idx=1:
+  - Line 209: `if func is _fit_transform_one:` — True → 'Y'
+  - Line 210: `if trans == 'passthrough':` — trans='Trans()' → False → 'N'
+  - Line 216: jobs.append(...)
+- Line 217: return Parallel(n_jobs=None)(jobs) — no exception
+
+Back in fit_transform:
+- Line 245: `if not result:` — result has one item → False → 'N'
+- Xs, transformers = zip(*result)
+- Line 249: `if any(sparse.issparse(X) for X in Xs):` — Xs[0] is a numpy array (from Trans()) not sparse → False → 'N'
+- Line 254 (else): taken → 'Y'; self.sparse_output_ = False
+- Line 256: `_update_fitted_transformers(transformers)` — transformers = ['Trans()'] (one fitted transformer)
+
+`_update_fitted_transformers(transformers)`:
+- Line 150: `for name, old, column, _ in self._iter(fitted=False, column_as_labels=False, skip_drop=False, skip_empty_columns=False):`
+
+`_iter(fitted=False, column_as_labels=False, skip_drop=False, skip_empty_columns=False)`:
+- Line 59: `if fitted:` — False → 'N'
+- Line 61: else → 'Y'
+- Line 63: `if self._remainder[2]:` — True → 'Y'
+- Loop:
+  - 'trans': line 67 `if skip_drop and trans == 'drop':` — skip_drop=False → False → 'N'
+  - line 69 `if skip_empty_columns and ...:` — skip_empty_columns=False → False → 'N'
+  - line 71 `if column_as_labels:` — False → 'N'
+  - yield
+  - 'remainder': line 67: skip_drop=False → False → 'N'
+  - line 69: skip_empty_columns=False → False → 'N'
+  - line 71: False → 'N'
+  - yield
+
+So iteration produces two items: ('trans','Trans()',0,w) and ('remainder','drop',[1],w)
+- First iteration: line 151 `if old == 'drop':` — 'Trans()' → False → 'N'
+- line 153 `elif _is_empty_column_selection(column):` — column=0, not empty → False → 'N'
+- line 155 (else): taken → 'Y'; trans = next(fitted_transformers) = 'Trans()'
+- Second iteration: line 151 `if old == 'drop':` — 'drop' → True → 'Y'
+- Line 158: assert not list(fitted_transformers) — fitted_transformers now empty ✓
+
+Back in fit_transform:
+- Line 257: `_validate_output(Xs)`
+
+`_validate_output(Xs)`:
+- Line 162: `names = [name for name, _, _, _ in self._iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)]`
+
+`_iter(fitted=True, ...)`:
+- Line 59: `if fitted:` — True → 'Y'
+- Line 60: transformers = self.transformers_ = [('trans','Trans()',0), ('remainder','drop',[1])]
+- Line 63 skipped (inside else)
+- Loop:
+  - 'trans': line 67 `if skip_drop and trans == 'drop':` — skip_drop=True, trans != 'drop' → False → 'N'
+  - line 69 `_is_empty_column_selection(0)` — False → 'N'
+  - line 71 `if column_as_labels:` — False → 'N'
+  - yield
+  - 'remainder': line 67: skip_drop=True, trans='drop' → True → 'Y'; continue
+- names = ['trans']
+
+- Loop: for Xs, name in zip([X0], ['trans']):
+  - Line 164: `if not getattr(Xs,'ndim',0)==2 and (not hasattr(Xs,'__dataframe__')):` — Xs ndim=2, so first part False → False → 'N'
+- Line 166: `if _get_output_config('transform', self)['dense'] == 'pandas':` — default output config for ColumnTransformer without set_output → 'default' (not 'pandas') → False → 'N'
+- Try import pandas, succeeds
+- Loop: for Xs, name in zip([X0], ['trans']):
+  - Line 173: `if not _is_pandas_df(Xs):` — X0 is numpy, not pandas → True → 'Y'; continue
+- End
+
+Back in fit_transform:
+- Line 258: `_record_output_indices(Xs)`
+
+`_record_output_indices(Xs)`:
+- Line 186: `for transformer_idx, (name, _, _, _) in enumerate(self._iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)):`
+
+`_iter(fitted=True, ...)` again:
+- Line 59: `if fitted:` — True → 'Y'
+- Loop:
+  - 'trans': line 67 False → 'N'; line 69 False → 'N'; line 71 False → 'N'; yield
+  - 'remainder': line 67 True → 'Y'; continue
+
+- transformer_idx=0: n_columns = Xs[0].shape[1] = 1; output_indices_['trans'] = slice(0,1)
+- all_names = ['trans', 'remainder']
+- Loop:
+  - 'trans' in output_indices_ → line 192: `if name not in self.output_indices_:` — False → 'N'
+  - 'remainder' not in output_indices_ → True → 'Y'
+
+Back in fit_transform:
+- Line 259: `return self._hstack(list(Xs), n_samples=n_samples)`
+
+`_hstack(Xs, n_samples)`:
+- Line 262: `if self.sparse_output_:` — False → 'N'
+- Line 268 (else): taken → 'Y'
+- Xs = [X0.toarray() if sparse else X0] — X0 not sparse
+- adapter = _get_container_adapter('transform', self) — likely None (default output config)
+- Line 271: `if adapter and all(...):` — adapter None → False → 'N' (short-circuit)
+- Line 301: return np.hstack(Xs)
+
+Back in fit: returns self.
+
+Now let me also check: `fit` → `fit_transform`. There might be another consideration: `_fit_context` decorator on fit_transform might do validation. But no branch markers there.
+
+Also `validate_data(self, X=X, skip_check_array=True)` — no branches tracked.
+
+Actually wait, I need to check `_validate_transformers` again. Line 80: `if not self.transformers:` — self.transformers is non-empty (has one tuple) → `not` False → 'N'. ✓
+
+Also re-check `_get_empty_routing` call to `_iter` — that's the third `_iter(fitted=False, skip_drop=True, skip_empty_columns=True)` call. Wait, order matters:
+
+1. First `_iter` call: In `fit_transform` line 240 conditional. The else branch line 243 calls `self._get_empty_routing()` which calls `_iter`.
+
+Let me recount all _iter calls in order:
+1. `_get_empty_routing` → `_iter(fitted=False, column_as_labels=False, skip_drop=True, skip_empty_columns=True)`
+2. `_call_func_on_transformers` line 205 → `_iter(fitted=False, column_as_labels=False, skip_drop=True, skip_empty_columns=True)`
+3. `_update_fitted_transformers` line 150 → `_iter(fitted=False, column_as_labels=False, skip_drop=False, skip_empty_columns=False)`
+4. `_validate_output` line 162 → `_iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)`
+5. `_record_output_indices` line 186 → `_iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)`
+
+Each _iter processes 2 transformer entries.
+
+So each _iter call has branch markers at lines 59, 61, 63, then for each item at 67, 69, 71.
+
+Call 1 (_get_empty_routing):
+- 59: N
+- 61: Y
+- 63: Y
+- Item 1 ('trans'): 67: N, 69: N, 71: N
+- Item 2 ('remainder'): 67: Y, (continue)
+
+Call 2 (_call_func_on_transformers):
+- 59: N
+- 61: Y
+- 63: Y
+- Item 1: 67: N, 69: N, 71: N
+- Item 2: 67: Y
+
+Call 3 (_update_fitted_transformers):
+- 59: N
+- 61: Y
+- 63: Y
+- Item 1: 67: N, 69: N, 71: N
+- Item 2: 67: N, 69: N, 71: N
+
+Call 4 (_validate_output):
+- 59: Y
+- Item 1: 67: N, 69: N, 71: N
+- Item 2: 67: Y
+
+Call 5 (_record_output_indices):
+- 59: Y
+- Item 1: 67: N, 69: N, 71: N
+- Item 2: 67: Y
+
+So:
+- Line 59: [N, N, N, Y, Y]
+- Line 61: [Y, Y, Y] (only else taken 3 times)
+- Line 63: [Y, Y, Y]
+- Line 67: [N, Y, N, Y, N, N, N, Y, N, Y] — let me list per item:
+  - Call 1: item1=N, item2=Y
+  - Call 2: item1=N, item2=Y
+  - Call 3: item1=N, item2=N
+  - Call 4: item1=N, item2=Y
+  - Call 5: item1=N, item2=Y
+  = [N, Y, N, Y, N, N, N, Y, N, Y]
+- Line 69: [N, N, N, N, N, N, N, N] — skip_empty_columns True in calls 1,2,4,5; False in call 3. But condition is `skip_empty_columns and _is_empty_column_selection(columns)`. For item 2 columns=[1] which is not empty. So all False → 8 N's: [N, N, N, N, N, N, N, N]. Actually wait, call 3 has skip_empty_columns=False so short-circuit False. Item 2 in calls 1,2,4,5: skip_empty_columns=True, columns=[1] non-empty → False. So all N. ✓
+- Line 71: all N throughout (8 times) → [N, N, N, N, N, N, N, N]
+
+Now the other branches:
+
+Line 80 (_validate_transformers): [N]
+Line 85: for t in transformers loop — only 1 transformer: 'Trans()' → [N]
+Line 94 (_validate_column_callables): item 'trans' with columns=0, not callable → [N]
+Line 111 (_get_remainder_cols_dtype): `if len(all_dtypes)==1` — called once during _validate_remainder → _get_remainder_cols → _get_remainder_cols_dtype. all_dtypes = {_determine_key_type(0)} = {'int'} → len 1 → True → 'Y'
+Line 119 (_get_remainder_cols): dtype='int' ≠ 'str' → 'N'
+Line 121: dtype='int' ≠ 'bool' → 'N'
+Line 142 (_add_prefix_for_feature_names_out): not called (adapter None in _hstack) 
+Line 151 (_update_fitted_transformers): 2 iterations → [N, Y]
+Line 153: first iteration (old='Trans()', column=0) — `_is_empty_column_selection(0)` — need to determine. It checks if columns is empty. 0 is scalar, not empty → False → 'N'
+Line 155: taken once (first iteration) → 'Y'
+Line 166 (_validate_output): 'N'
+Line 192 (_record_output_indices): 2 iterations: 'trans' in output_indices_ → 'N'; 'remainder' not in → 'Y' → [N, Y]
+Line 196 (_log_message): called in _call_func_on_transformers line 213 for the one job. self.verbose=False → `if not self.verbose:` → True → 'Y'; returns None
+Line 201 (_call_func_on_transformers): func is _fit_transform_one → 'Y'
+Line 203: not taken
+Line 209: 'Y' (func is _fit_transform_one, 1 iteration)
+Line 210: trans='Trans()' ≠ 'passthrough' → 'N'
+Line 214: not taken
+Line 221 (except ValueError): no exception raised → not reached. But the except handler's else: is only evaluated if exception occurs. We don't count it? Actually the branch markers are on line 221 `else:`. Since no ValueError raised, this code is not executed → 0 occurrences. Hmm, but the instruction says "For each time that branch point is encountered during execution". The except-else only applies if except triggers. Since except doesn't trigger, the branch is never encountered → empty list? But typically for these problems, if branch isn't encountered, it should have empty list.
+
+Actually, looking at example, only branches actually reached are counted. So line 221 (else:) — 0 times → empty list []. Hmm, but let me reconsider. Actually in typical usage of this dataset, branch annotation for except-else only when exception occurs. Since no exception → no entries. So [] for line 221. Hmm, but the format suggests a list per branch point. If never reached, empty list. Let me note that.
+
+Wait, but the `try/except/else` is at lines 218-222. In Python, the `else` in try/except runs if no exception occurred in the try block. So the `else:` at line 221 IS executed when try succeeds! Yes — try/except/else: else runs when try completes without exception. So line 221 else IS executed → 'Y'.
+
+Wait no. Looking at the code:
+```
+        try:
+            jobs = []
+            ...
+            return Parallel(n_jobs=self.n_jobs)(jobs)
+        except ValueError as e:
+            if 'Expected 2D array, got 1D array instead' in str(e):
+                raise ValueError(_ERR_MSG_1DCOLUMN) from e
+            else: ## [BRANCH]taken=??[/BRANCH]
+                raise
+```
+
+The `else:` at line 221 is attached to the `if` on line 219, NOT to the try. So it runs only if except triggered AND the message doesn't match. Since no exception, this doesn't run → []. 
+
+Actually wait, let me re-read. Line 219 `if 'Expected 2D array...' in str(e):` and line 221 `else:` — yes, the else is for that if. Not executed since except doesn't fire → []. Hmm, but then again, should I include empty list? I think yes if never encountered.
+
+Hmm actually, looking at the example more carefully - they don't include skipped branches in their count. Let me look at the pattern. In the example given, only one call to mktemp. The branch at line 11 `if not numbered:` is evaluated once → [N]. Line 14 `else:` is evaluated once → [Y]. They don't include lines that aren't executed.
+
+So line 221 → never reached → empty list [].
+
+Actually, I'll go with empty list for branches never reached.
+
+Line 230-232: `if self.force_int_remainder_cols != 'deprecated':` — 'deprecated' == 'deprecated' so condition False → 'N'
+Line 240: `if _routing_enabled():` — False → 'N'
+Line 242: else → 'Y'
+Line 245: `if not result:` — result non-empty → False → 'N'
+Line 254: else: `if any(sparse...)` was False → else taken → 'Y'
+Line 262 (`_hstack`): `if self.sparse_output_:` — False → 'N'
+Line 268: else → 'Y'
+Line 271: `if adapter and all(...)` — adapter None, short-circuit → False → 'N' (only one evaluation before short-circuit means the whole condition is False, but the branch is taken... meaning the if condition is False so we don't enter). The branch marker is on the `if` line — 'N' means "not taken" for if, which here means the condition was False and we didn't enter the block. ✓
+Line 274: `if self.verbose_feature_names_out:` — never reached because line 271 if was False
+
+Line 276: else of `if self.verbose_feature_names_out:` — never reached
+
+OK so final list:
+
+Line 59: [N, N, N, Y, Y]
+Line 61: [Y, Y, Y]
+Line 63: [Y, Y, Y]
+Line 67: [N, Y, N, Y, N, N, N, Y, N, Y]
+Line 69: [N, N, N, N, N, N, N, N]
+Line 71: [N, N, N, N, N, N, N, N]
+Line 80: [N]
+Line 85: [N]
+Line 94: [N]
+Line 111: [Y]
+Line 119: [N]
+Line 121: [N]
+Line 142: [] (never reached)
+Line 151: [N, Y]
+Line 153: [N]
+Line 155: [Y]
+Line 166: [N]
+Line 192: [N, Y]
+Line 196: [Y]
+Line 201: [Y]
+Line 203: [] (else of if func is _fit_transform_one — only hit if func didn't match)
+Line 209: [Y]
+Line 210: [N]
+Line 214: [] (else of if func is _fit_transform_one — not hit)
+Line 221: [] (no exception)
+Line 232: [N]
+Line 240: [N]
+Line 242: [Y]
+Line 245: [N]
+Line 254: [Y]
+Line 262: [N]
+Line 268: [Y]
+Line 271: [N]
+
+Wait, line 196: `_log_message` called once. Let me verify `_log_message(name, idx, len(transformers))` — idx=1, len=1. self.verbose=False. `if not self.verbose:` — not False = True → 'Y'. Returns None. Then extra_args = dict(message_clsname='ColumnTransformer', message=None). ✓
+
+So line 196: [Y].
+
+Actually let me double-check line 203 and 214 — these are else clauses of `if func is _fit_transform_one:`. Since func IS _fit_transform_one, the else branches (203) and the second check (214) — hmm, line 209 is inside the loop `for idx,...` and there's another `if func is _fit_transform_one:` at line 209. So the outer if at 201 → True → 'Y', else at 203 not taken → []. Then loop iterates once, line 209 if → True → 'Y', else at 214 not taken → []. ✓
+
+For line 221 — attached to if on 219 which only runs if except fires → [].
+
+Also line 111 — let me double-check. `_get_remainder_cols_dtype` calls line 110 `{_determine_key_type(c) for *_, c in self.transformers}`. self.transformers = [('trans','Trans()',0)]. `for *_, c` unpacks last as c=0. _determine_key_type(0) — for int, returns 'int'. So all_dtypes = {'int'}, len 1 → True → 'Y'. ✓
+
+Line 119 and 121: dtype='int', so 'N' and 'N'. ✓
+
+One more thing - line 80 `if not self.transformers:` — `not [non-empty list]` = False → 'N'. ✓
+
+Final list:
+Line 59: [N, N, N, Y, Y]
+Line 61: [Y, Y, Y]
+Line 63: [Y, Y, Y]
+Line 67: [N, Y, N, Y, N, N, N, Y, N, Y]
+Line 69: [N, N, N, N, N, N, N, N]
+Line 71: [N, N, N, N, N, N, N, N]
+Line 80: [N]
+Line 85: [N]
+Line 94: [N]
+Line 111: [Y]
+Line 119: [N]
+Line 121: [N]
+Line 142: []
+Line 151: [N, Y]
+Line 153: [N]
+Line 155: [Y]
+Line 166: [N]
+Line 192: [N, Y]
+Line 196: [Y]
+Line 201: [Y]
+Line 203: []
+Line 209: [Y]
+Line 210: [N]
+Line 214: []
+Line 221: []
+Line 232: [N]
+Line 240: [N]
+Line 242: [Y]
+Line 245: [N]
+Line 254: [Y]
+Line 262: [N]
+Line 268: [Y]
+Line 271: [N]
+[/THOUGHT]
+
+[ANSWER]
+1 import warnings
+2 from collections import Counter
+3 from functools import partial
+4 from itertools import chain
+5 from numbers import Integral, Real
+6 import numpy as np
+7 from scipy import sparse
+8 from sklearn.base import TransformerMixin, _fit_context, clone
+9 from sklearn.pipeline import _fit_transform_one, _name_estimators, _transform_one
+10 from sklearn.preprocessing import FunctionTransformer
+11 from sklearn.utils import Bunch
+12 from sklearn.utils._indexing import (
+13     _determine_key_type,
+14     _get_column_indices,
+15     _safe_indexing,
+16 )
+17 from sklearn.utils._metadata_requests import METHODS
+18 from sklearn.utils._param_validation import HasMethods, Hidden, Interval, StrOptions
+19 from sklearn.utils._set_output import (
+20     _get_container_adapter,
+21     _get_output_config,
+22     _safe_set_output,
+23 )
+24 from sklearn.utils.metadata_routing import (
+25     MetadataRouter,
+26     MethodMapping,
+27     _raise_for_params,
+28     _routing_enabled,
+29     process_routing,
+30 )
+31 from sklearn.utils.metaestimators import _BaseComposition
+32 from sklearn.utils.parallel import Parallel, delayed
+33 from sklearn.utils.validation import (
+34     _check_feature_names_in,
+35     _check_n_features,
+36     _get_feature_names,
+37     _is_pandas_df,
+38     _num_samples,
+39     check_array,
+40     check_is_fitted,
+41     validate_data,
+42 )
+43 import pandas as pd
+44 
+45 class ColumnTransformer(TransformerMixin, _BaseComposition):
+46     _parameter_constraints: dict = {'transformers': [list, Hidden(tuple)], 'remainder': [StrOptions({'drop', 'passthrough'}), HasMethods(['fit', 'transform']), HasMethods(['fit_transform', 'transform'])], 'sparse_threshold': [Interval(Real, 0, 1, closed='both')], 'n_jobs': [Integral, None], 'transformer_weights': [dict, None], 'verbose': ['verbose'], 'verbose_feature_names_out': ['boolean', str, callable], 'force_int_remainder_cols': ['boolean', Hidden(StrOptions({'deprecated'}))]}
+47 
+48     def __init__(self, transformers, *, remainder='drop', sparse_threshold=0.3, n_jobs=None, transformer_weights=None, verbose=False, verbose_feature_names_out=True, force_int_remainder_cols='deprecated'):
+49         self.transformers = transformers
+50         self.remainder = remainder
+51         self.sparse_threshold = sparse_threshold
+52         self.n_jobs = n_jobs
+53         self.transformer_weights = transformer_weights
+54         self.verbose = verbose
+55         self.verbose_feature_names_out = verbose_feature_names_out
+56         self.force_int_remainder_cols = force_int_remainder_cols
+57 
+58     def _iter(self, fitted, column_as_labels, skip_drop, skip_empty_columns):
+59         if fitted: ## [BRANCH]taken=[N, N, N, Y, Y][/BRANCH]
+60             transformers = self.transformers_
+61         else: ## [BRANCH]taken=[Y, Y, Y][/BRANCH]
+62             transformers = [(name, trans, column) for (name, trans, _), column in zip(self.transformers, self._columns)]
+63             if self._remainder[2]: ## [BRANCH]taken=[Y, Y, Y][/BRANCH]
+64                 transformers = chain(transformers, [self._remainder])
+65         get_weight = (self.transformer_weights or {}).get
+66         for name, trans, columns in transformers:
+67             if skip_drop and trans == 'drop': ## [BRANCH]taken=[N, Y, N, Y, N, N, N, Y, N, Y][/BRANCH]
+68                 continue
+69             if skip_empty_columns and _is_empty_column_selection(columns): ## [BRANCH]taken=[N, N, N, N, N, N, N, N][/BRANCH]
+70                 continue
+71             if column_as_labels: ## [BRANCH]taken=[N, N, N, N, N, N, N, N][/BRANCH]
+72                 columns_is_scalar = np.isscalar(columns)
+73                 indices = self._transformer_to_input_indices[name]
+74                 columns = self.feature_names_in_[indices]
+75                 if columns_is_scalar:
+76                     columns = columns[0]
+77             yield (name, trans, columns, get_weight(name))
+78 
+79     def _validate_transformers(self):
+80         if not self.transformers: ## [BRANCH]taken=[N][/BRANCH]
+81             return
+82         names, transformers, _ = zip(*self.transformers)
+83         self._validate_names(names)
+84         for t in transformers:
+85             if t in ('drop', 'passthrough'): ## [BRANCH]taken=[N][/BRANCH]
+86                 continue
+87             if not (hasattr(t, 'fit') or hasattr(t, 'fit_transform')) or not hasattr(t, 'transform'):
+88                 raise TypeError("All estimators should implement fit and transform, or can be 'drop' or 'passthrough' specifiers. '%s' (type %s) doesn't." % (t, type(t)))
+89 
+90     def _validate_column_callables(self, X):
+91         all_columns = []
+92         transformer_to_input_indices = {}
+93         for name, _, columns in self.transformers:
+94             if callable(columns): ## [BRANCH]taken=[N][/BRANCH]
+95                 columns = columns(X)
+96             all_columns.append(columns)
+97             transformer_to_input_indices[name] = _get_column_indices(X, columns)
+98         self._columns = all_columns
+99         self._transformer_to_input_indices = transformer_to_input_indices
+100 
+101     def _validate_remainder(self, X):
+102         cols = set(chain(*self._transformer_to_input_indices.values()))
+103         remaining = sorted(set(range(self.n_features_in_)) - cols)
+104         self._transformer_to_input_indices['remainder'] = remaining
+105         remainder_cols = self._get_remainder_cols(remaining)
+106         self._remainder = ('remainder', self.remainder, remainder_cols)
+107 
+108     def _get_remainder_cols_dtype(self):
+109         try:
+110             all_dtypes = {_determine_key_type(c) for *_, c in self.transformers}
+111             if len(all_dtypes) == 1: ## [BRANCH]taken=[Y][/BRANCH]
+112                 return next(iter(all_dtypes))
+113         except ValueError:
+114             return 'int'
+115         return 'int'
+116 
+117     def _get_remainder_cols(self, indices):
+118         dtype = self._get_remainder_cols_dtype()
+119         if dtype == 'str': ## [BRANCH]taken=[N][/BRANCH]
+120             return list(self.feature_names_in_[indices])
+121         if dtype == 'bool': ## [BRANCH]taken=[N][/BRANCH]
+122             return [i in indices for i in range(self.n_features_in_)]
+123         return indices
+124 
+125     def _add_prefix_for_feature_names_out(self, transformer_with_feature_names_out):
+126         feature_names_out_callable = None
+127         if callable(self.verbose_feature_names_out):
+128             feature_names_out_callable = self.verbose_feature_names_out
+129         elif isinstance(self.verbose_feature_names_out, str):
+130             feature_names_out_callable = partial(_feature_names_out_with_str_format, str_format=self.verbose_feature_names_out)
+131         elif self.verbose_feature_names_out is True:
+132             feature_names_out_callable = partial(_feature_names_out_with_str_format, str_format='{transformer_name}__{feature_name}')
+133         if feature_names_out_callable is not None:
+134             names = list(chain.from_iterable(((feature_names_out_callable(name, i) for i in feature_names_out) for name, feature_names_out in transformer_with_feature_names_out)))
+135             return np.asarray(names, dtype=object)
+136         feature_names_count = Counter(chain.from_iterable((s for _, s in transformer_with_feature_names_out)))
+137         top_6_overlap = [name for name, count in feature_names_count.most_common(6) if count > 1]
+138         top_6_overlap.sort()
+139         if top_6_overlap:
+140             if len(top_6_overlap) == 6:
+141                 names_repr = str(top_6_overlap[:5])[:-1] + ', ...]'
+142             else: ## [BRANCH]taken=[][/BRANCH]
+143                 names_repr = str(top_6_overlap)
+144             raise ValueError(f'Output feature names: {names_repr} are not unique. Please set verbose_feature_names_out=True to add prefixes to feature names')
+145         return np.concatenate([name for _, name in transformer_with_feature_names_out])
+146 
+147     def _update_fitted_transformers(self, transformers):
+148         fitted_transformers = iter(transformers)
+149         transformers_ = []
+150         for name, old, column, _ in self._iter(fitted=False, column_as_labels=False, skip_drop=False, skip_empty_columns=False):
+151             if old == 'drop': ## [BRANCH]taken=[N, Y][/BRANCH]
+152                 trans = 'drop'
+153             elif _is_empty_column_selection(column): ## [BRANCH]taken=[N][/BRANCH]
+154                 trans = old
+155             else: ## [BRANCH]taken=[Y][/BRANCH]
+156                 trans = next(fitted_transformers)
+157             transformers_.append((name, trans, column))
+158         assert not list(fitted_transformers)
+159         self.transformers_ = transformers_
+160 
+161     def _validate_output(self, result):
+162         names = [name for name, _, _, _ in self._iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)]
+163         for Xs, name in zip(result, names):
+164             if not getattr(Xs, 'ndim', 0) == 2 and (not hasattr(Xs, '__dataframe__')):
+165                 raise ValueError("The output of the '{0}' transformer should be 2D (numpy array, scipy sparse array, dataframe).".format(name))
+166         if _get_output_config('transform', self)['dense'] == 'pandas': ## [BRANCH]taken=[N][/BRANCH]
+167             return
+168         try:
+169             import pandas as pd
+170         except ImportError:
+171             return
+172         for Xs, name in zip(result, names):
+173             if not _is_pandas_df(Xs):
+174                 continue
+175             for col_name, dtype in Xs.dtypes.to_dict().items():
+176                 if getattr(dtype, 'na_value', None) is not pd.NA:
+177                     continue
+178                 if pd.NA not in Xs[col_name].values:
+179                     continue
+180                 class_name = self.__class__.__name__
+181                 raise ValueError(f"The output of the '{name}' transformer for column '{col_name}' has dtype {dtype} and uses pandas.NA to represent null values. Storing this output in a numpy array can cause errors in downstream scikit-learn estimators, and inefficiencies. To avoid this problem you can (i) store the output in a pandas DataFrame by using {class_name}.set_output(transform='pandas') or (ii) modify the input data or the '{name}' transformer to avoid the presence of pandas.NA (for example by using pandas.DataFrame.astype).")
+182 
+183     def _record_output_indices(self, Xs):
+184         idx = 0
+185         self.output_indices_ = {}
+186         for transformer_idx, (name, _, _, _) in enumerate(self._iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)):
+187             n_columns = Xs[transformer_idx].shape[1]
+188             self.output_indices_[name] = slice(idx, idx + n_columns)
+189             idx += n_columns
+190         all_names = [t[0] for t in self.transformers] + ['remainder']
+191         for name in all_names:
+192             if name not in self.output_indices_: ## [BRANCH]taken=[N, Y][/BRANCH]
+193                 self.output_indices_[name] = slice(0, 0)
+194 
+195     def _log_message(self, name, idx, total):
+196         if not self.verbose: ## [BRANCH]taken=[Y][/BRANCH]
+197             return None
+198         return '(%d of %d) Processing %s' % (idx, total, name)
+199 
+200     def _call_func_on_transformers(self, X, y, func, column_as_labels, routed_params):
+201         if func is _fit_transform_one: ## [BRANCH]taken=[Y][/BRANCH]
+202             fitted = False
+203         else: ## [BRANCH]taken=[][/BRANCH]
+204             fitted = True
+205         transformers = list(self._iter(fitted=fitted, column_as_labels=column_as_labels, skip_drop=True, skip_empty_columns=True))
+206         try:
+207             jobs = []
+208             for idx, (name, trans, columns, weight) in enumerate(transformers, start=1):
+209                 if func is _fit_transform_one: ## [BRANCH]taken=[Y][/BRANCH]
+210                     if trans == 'passthrough': ## [BRANCH]taken=[N][/BRANCH]
+211                         output_config = _get_output_config('transform', self)
+212                         trans = FunctionTransformer(accept_sparse=True, check_inverse=False, feature_names_out='one-to-one').set_output(transform=output_config['dense'])
+213                     extra_args = dict(message_clsname='ColumnTransformer', message=self._log_message(name, idx, len(transformers)))
+214                 else: ## [BRANCH]taken=[][/BRANCH]
+215                     extra_args = {}
+216                 jobs.append(delayed(func)(transformer=clone(trans) if not fitted else trans, X=_safe_indexing(X, columns, axis=1), y=y, weight=weight, **extra_args, params=routed_params[name]))
+217             return Parallel(n_jobs=self.n_jobs)(jobs)
+218         except ValueError as e:
+219             if 'Expected 2D array, got 1D array instead' in str(e):
+220                 raise ValueError(_ERR_MSG_1DCOLUMN) from e
+221             else: ## [BRANCH]taken=[][/BRANCH]
+222                 raise
+223 
+224     def fit(self, X, y=None, **params):
+225         _raise_for_params(params, self, 'fit')
+226         self.fit_transform(X, y=y, **params)
+227         return self
+228 
+229     @_fit_context(prefer_skip_nested_validation=False)
+230     def fit_transform(self, X, y=None, **params):
+231         _raise_for_params(params, self, 'fit_transform')
+232         if self.force_int_remainder_cols != 'deprecated': ## [BRANCH]taken=[N][/BRANCH]
+233             warnings.warn('The parameter `force_int_remainder_cols` is deprecated and will be removed in 1.9. It has no effect. Leave it to its default value to avoid this warning.', FutureWarning)
+234         validate_data(self, X=X, skip_check_array=True)
+235         X = _check_X(X)
+236         self._validate_transformers()
+237         n_samples = _num_samples(X)
+238         self._validate_column_callables(X)
+239         self._validate_remainder(X)
+240         if _routing_enabled(): ## [BRANCH]taken=[N][/BRANCH]
+241             routed_params = process_routing(self, 'fit_transform', **params)
+242         else: ## [BRANCH]taken=[Y][/BRANCH]
+243             routed_params = self._get_empty_routing()
+244         result = self._call_func_on_transformers(X, y, _fit_transform_one, column_as_labels=False, routed_params=routed_params)
+245         if not result: ## [BRANCH]taken=[N][/BRANCH]
+246             self._update_fitted_transformers([])
+247             return np.zeros((n_samples, 0))
+248         Xs, transformers = zip(*result)
+249         if any((sparse.issparse(X) for X in Xs)):
+250             nnz = sum((X.nnz if sparse.issparse(X) else X.shape[0] * X.shape[1] for X in Xs))
+251             total = sum((X.shape[0] * X.shape[1] for X in Xs))
+252             density = nnz / total
+253             self.sparse_output_ = density < self.sparse_threshold
+254         else: ## [BRANCH]taken=[Y][/BRANCH]
+255             self.sparse_output_ = False
+256         self._update_fitted_transformers(transformers)
+257         self._validate_output(Xs)
+258         self._record_output_indices(Xs)
+259         return self._hstack(list(Xs), n_samples=n_samples)
+260 
+261     def _hstack(self, Xs, *, n_samples):
+262         if self.sparse_output_: ## [BRANCH]taken=[N][/BRANCH]
+263             try:
+264                 converted_Xs = [check_array(X, accept_sparse=True, ensure_all_finite=False) for X in Xs]
+265             except ValueError as e:
+266                 raise ValueError('For a sparse output, all columns should be a numeric or convertible to a numeric.') from e
+267             return sparse.hstack(converted_Xs).tocsr()
+268         else: ## [BRANCH]taken=[Y][/BRANCH]
+269             Xs = [f.toarray() if sparse.issparse(f) else f for f in Xs]
+270             adapter = _get_container_adapter('transform', self)
+271             if adapter and all((adapter.is_supported_container(X) for X in Xs)):
+272                 transformer_names = [t[0] for t in self._iter(fitted=True, column_as_labels=False, skip_drop=True, skip_empty_columns=True)]
+273                 feature_names_outs = [X.columns for X in Xs if X.shape[1] != 0]
+274                 if self.verbose_feature_names_out:
+275                     feature_names_outs = self._add_prefix_for_feature_names_out(list(zip(transformer_names, feature_names_outs)))
+276                 else: ## [BRANCH]taken=[][/BRANCH]
+277                     feature_names_outs = list(chain.from_iterable(feature_names_outs))
+278                     feature_names_count = Counter(feature_names_outs)
+279                     if any((count > 1 for count in feature_names_count.values())):
+280                         duplicated_feature_names = sorted((name for name, count in feature_names_count.items() if count > 1))
+281                         err_msg = f'Duplicated feature names found before concatenating the outputs of the transformers: {duplicated_feature_names}.\n'
+282                         for transformer_name, X in zip(transformer_names, Xs):
+283                             if X.shape[1] == 0:
+284                                 continue
+285                             dup_cols_in_transformer = sorted(set(X.columns).intersection(duplicated_feature_names))
+286                             if len(dup_cols_in_transformer):
+287                                 err_msg += f'Transformer {transformer_name} has conflicting columns names: {dup_cols_in_transformer}.\n'
+288                         raise ValueError(err_msg + 'Either make sure that the transformers named above do not generate columns with conflicting names or set verbose_feature_names_out=True to automatically prefix to the output feature names with the name of the transformer to prevent any conflicting names.')
+289                 names_idx = 0
+290                 for X in Xs:
+291                     if X.shape[1] == 0:
+292                         continue
+293                     names_out = feature_names_outs[names_idx:names_idx + X.shape[1]]
+294                     adapter.rename_columns(X, names_out)
+295                     names_idx += X.shape[1]
+296                 output = adapter.hstack(Xs)
+297                 output_samples = output.shape[0]
+298                 if output_samples != n_samples:
+299                     raise ValueError("Concatenating DataFrames from the transformer's output lead to an inconsistent number of samples. The output may have Pandas Indexes that do not match, or that transformers are returning number of samples which are not the same as the number input samples.")
+300                 return output
+301             return np.hstack(Xs)
+302 
+303     def _get_empty_routing(self):
+304         return Bunch(**{name: Bunch(**{method: {} for method in METHODS}) for name, step, _, _ in self._iter(fitted=False, column_as_labels=False, skip_drop=True, skip_empty_columns=True)})
+305 
+[/ANSWER]

@@ -1,0 +1,149 @@
+[THOUGHT]
+We trace `_symbolic_factor_list` with `expr = cos(phi)`, `method = 'factor'`.
+
+`Mul.make_args(cos(phi))` → likely `[cos(phi)]` since it's not a Mul.
+So `args = [cos(phi)]`, one iteration with `arg = cos(phi)`.
+
+Line 27: `arg.is_Number or (isinstance(arg, Expr) and pure_complex(arg))`.
+`cos(phi)` is an Expr, but `pure_complex(cos(phi))` returns None (not a pure complex). `is_Number` is False.
+→ Condition False → 'N'.
+
+Line 30: `elif arg.is_Pow and arg.base != S.Exp1`.
+`cos(phi)` is not a Pow → False → 'N'.
+
+Line 38: else branch executes (since elif failed) → 'Y'. `base, exp = cos(phi), S.One`.
+
+Line 41-42: `_poly_from_expr(cos(phi), opt)` - cos(phi) is not polynomial in any generator, so PolificationFailed likely raised. Then `factors.append((exc.expr, exp))` where exc.expr = cos(phi). So this path leads to else at line 44 (exception caught). No further branches within loop.
+
+After loop (one iteration), line 71: `if method == 'sqf'` → method is 'factor' → False → 'N'.
+
+Now branches in order of execution:
+- Line 27: N
+- Line 30: N
+- Line 32: not reached (inside elif that didn't execute) — wait, need to re-check: the branch at line 30 is `elif arg.is_Pow...`. Since line 27 if is False, we check elif line 30 → False → 'N' recorded. Then we go to else line 38 → 'Y'. Inside else, no further branch at line 32 (that's inside the elif block). So line 32 is not executed at all. So no annotation for line 32? But the code has a branch marker on line 32. The instruction says "For each time that branch point is encountered during execution". Since elif's body isn't executed, line 32's branch is not encountered. But we still need to fill in the annotation. Typically in these tasks, we put the annotation for branches that are actually evaluated; if not evaluated, maybe we leave as is or fill based on... Hmm. The example: they had branches in getbasetemp that weren't always executed but not in the main call? Actually in example, getbasetemp is called, and branches at line 20, 23 are executed. In our case, line 32 is inside the elif that didn't trigger. So it's never evaluated. But we still need to put something. Looking at typical handling: if branch is never reached, the list might be empty? But instructions say replace ?? with a list. Possibly we should omit or leave as empty? But "Append 'Y' if that branch is taken" only when encountered. So for never encountered, list is empty? But the format expects a list. Maybe we put empty list []? But check: in the example, all branches were encountered. Here line 32 is not encountered. I think we should put [] for it, or perhaps 'N' since it's not taken (but not encountered). To be safe, I'll treat as not encountered → empty list.
+
+Wait, but we must fill every ?? with a list. I'll put [] for line 32.
+
+Continuing:
+- Line 49: `if _coeff is not S.One` — not reached because PolificationFailed → exception path skips to line 44 else. So line 49 not encountered → [].
+- Line 50: inside that, also not reached → [].
+- Line 57: also inside try success path, not reached → [].
+- Line 59: not reached → [].
+- Line 71: N.
+
+Let me double-check: after exception, we go to line 44 `factors.append((exc.expr, exp))`. Then loop ends. So indeed lines 49,50,57,59 are not executed.
+
+Thus annotations:
+Line 27: ['N']
+Line 30: ['N']
+Line 32: [] (never executed)
+Line 38: ['Y']
+Line 49: []
+Line 50: []
+Line 57: []
+Line 59: []
+Line 71: ['N']
+
+But wait: is pure_complex(cos(phi)) maybe raising? Probably returns None. So condition false.
+
+Also check line 27: if arg.is_Number is False, then check isinstance(arg, Expr) and pure_complex(arg). cos(phi) is Expr. pure_complex expects a number, returns None for non-number. So False. So overall False.
+
+So final:
+
+Line 27: N
+Line 30: N
+Line 32: (not executed)
+Line 38: Y
+Line 49: (not executed)
+Line 50: (not executed)
+Line 57: (not executed)
+Line 59: (not executed)
+Line 71: N
+
+I'll use empty list for not executed.
+
+But let's confirm line 32 is inside `elif arg.is_Pow and arg.base != S.Exp1:` block. Since that elif condition is False, we skip to else. So line 32's if is not evaluated. So indeed not encountered.
+
+Thus answer.
+[/THOUGHT]
+
+[ANSWER]
+1 from functools import wraps, reduce
+2 from operator import mul
+3 from collections import Counter, defaultdict
+4 from sympy.core import (
+5     S, Expr, Add, Tuple
+6 )
+7 from sympy.core.evalf import (
+8     pure_complex, evalf, fastlog, _evalf_with_bounded_error, quad_to_mpmath)
+9 from sympy.core.mul import Mul, _keep_coeff
+10 from sympy.polys.polyerrors import (
+11     OperationNotSupported, DomainError,
+12     CoercionFailed, UnificationFailed,
+13     GeneratorsNeeded, PolynomialError,
+14     MultivariatePolynomialError,
+15     ExactQuotientFailed,
+16     PolificationFailed,
+17     ComputationFailed,
+18     GeneratorsError,
+19 )
+20 
+21 def _symbolic_factor_list(expr, opt, method):
+22     coeff, factors = S.One, []
+23 
+24     args = [i._eval_factor() if hasattr(i, '_eval_factor') else i
+25         for i in Mul.make_args(expr)]
+26     for arg in args:
+27         if arg.is_Number or (isinstance(arg, Expr) and pure_complex(arg)): ## [BRANCH]taken=['N'][/BRANCH]
+28             coeff *= arg
+29             continue
+30         elif arg.is_Pow and arg.base != S.Exp1: ## [BRANCH]taken=['N'][/BRANCH]
+31             base, exp = arg.args
+32             if base.is_Number and exp.is_Number: ## [BRANCH]taken=[] [/BRANCH]
+33                 coeff *= arg
+34                 continue
+35             if base.is_Number:
+36                 factors.append((base, exp))
+37                 continue
+38         else: ## [BRANCH]taken=['Y'][/BRANCH]
+39             base, exp = arg, S.One
+40 
+41         try:
+42             poly, _ = _poly_from_expr(base, opt)
+43         except PolificationFailed as exc:
+44             factors.append((exc.expr, exp))
+45         else:
+46             func = getattr(poly, method + '_list')
+47 
+48             _coeff, _factors = func()
+49             if _coeff is not S.One: ## [BRANCH]taken=[] [/BRANCH]
+50                 if exp.is_Integer: ## [BRANCH]taken=[] [/BRANCH]
+51                     coeff *= _coeff**exp
+52                 elif _coeff.is_positive:
+53                     factors.append((_coeff, exp))
+54                 else:
+55                     _factors.append((_coeff, S.One))
+56 
+57             if exp is S.One: ## [BRANCH]taken=[] [/BRANCH]
+58                 factors.extend(_factors)
+59             elif exp.is_integer: ## [BRANCH]taken=[] [/BRANCH]
+60                 factors.extend([(f, k*exp) for f, k in _factors])
+61             else:
+62                 other = []
+63 
+64                 for f, k in _factors:
+65                     if f.as_expr().is_positive:
+66                         factors.append((f, k*exp))
+67                     else:
+68                         other.append((f, k))
+69 
+70                 factors.append((_factors_product(other), exp))
+71     if method == 'sqf': ## [BRANCH]taken=['N'][/BRANCH]
+72         factors = [(reduce(mul, (f for f, _ in factors if _ == k)), k)
+73                    for k in {i for _, i in factors}]
+74     rv = defaultdict(int)
+75     for k, v in factors:
+76         rv[k] += v
+77     return coeff, list(rv.items())
+78 
+[/ANSWER]

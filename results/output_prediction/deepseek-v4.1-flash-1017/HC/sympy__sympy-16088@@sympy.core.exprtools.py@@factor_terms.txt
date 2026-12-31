@@ -1,0 +1,78 @@
+Let’s go step by step.  
+
+**Step 1 – Understanding the call**  
+We call `factor_terms("2*x/(a**2*x**2 - a**2*y**2)")`.  
+
+The first line of `factor_terms` sympifies `expr`. Since `expr` is a string, sympify will parse it into a SymPy expression:  
+`2*x/(a**2*x**2 - a**2*y**2)`.
+
+**Step 2 – Check `do(expr)` conditions**  
+
+- `expr` is a `Mul` (because it’s 2*x * (denominator)^-1).  
+- It is not an Atom, so it passes the first check.  
+- `expr.is_Pow or expr.is_Function or ...`?  
+  It is a `Mul` of a coefficient, a symbol, and a `Pow` (due to 1/denominator), so the check fails for `expr.is_Pow` but not for instance of Mul—though `is_iterable` is False;  
+  The only way is if it has `args_cnc`. Mul does have `args_cnc`, so we go to next lines.  
+- Not a Sum or Integral, so skip `_factor_sum_int`.
+
+**Step 3 – `as_content_primitive`**  
+
+For `2*x/(a**2*x**2 - a**2*y**2)`:  
+Denominator: factor a²: `a**2*(x**2 - y**2)`.  
+So expression = `2*x/(a**2*(x**2 - y**2))`.  
+`as_content_primitive` separates out numerical content (cont) and primitive part (p).  
+
+Cont is `2`, p = `x/(a**2*(x**2 - y**2))`? Wait, need to confirm: content is rational coefficient 2 from numerator and denominator has no numerical gcd >1 except 1, so cont=2? Actually denominator has `a**2` which is symbolic. The content is 2 (from numerator). So cont=2, p = `x/(a**2*(x**2 - y**2))`.
+
+**Step 4 – p is not Add, but p.args exists** (denominator as Pow):  
+
+p = `x * (a**2*(x**2 - y**2))**(-1)` is Mul with args `(x, (a**2*(x**2 - y**2))**(-1))`.  
+It says: `elif p.args: p = p.func(*[do(a) for a in p.args])`.  
+
+We process each arg:  
+
+- `do(x)` — x is Atom → returns x.  
+- `do((a**2*(x**2 - y**2))**(-1))`: this is a Pow. `do` for Pow:  
+  Its args: base = `a**2*(x**2 - y**2)`, exp = -1.  
+
+  Process base: It’s a Mul: `a**2 * (x**2 - y**2)`. Call `do` on it:  
+
+  - `as_content_primitive` → cont=1 (since a² is symbolic), p = `a**2*(x**2 - y**2)`.  
+    p.args = (a**2, (x**2 - y**2)), process each:  
+    - do(a**2): Pow → args=(a, 2), both atoms → returns a**2.  
+    - do(x**2 - y**2): Add → list_args = [x**2, -y**2].  
+      Check the negativity condition: coefficients are 1 and -1 → all True → cont = -1 for this Add? Wait, initially cont=1 from primitive, but after check:  
+      Each term: x**2 → coeff 1, extract_multiplicatively(-1) = -x**2 ≠ None. -y**2: coeff -1, extract_multiplicatively(-1) = y**2 ≠ None → both True, so cont = -cont → cont = -1; list_args = [-x**2, y**2].  
+      No special Dummy replacement (bases x,y, exponents 2 are not Mul).  
+      p = Add(-x**2, y**2) = -x**2 + y**2.  
+      p = gcd_terms(...) → can't factor gcd beyond 1 here, so stays unchanged (gcd_terms does factoring but common factor here is 1). xreplace special is empty so still -x**2 + y**2.  
+      rv = _keep_coeff(cont=-1, p=-x**2 + y**2) → -1*(-x**2 + y**2) = x**2 - y**2. So `do(x**2 - y**2)` returns x**2 - y**2.  
+
+    Combine: `a**2*(x**2 - y**2)` remains the same inside base. Return base unchanged. So Pow processing just returns original Pow unchanged because args didn’t change (cont=1, etc.).  
+
+  So overall p remains `x*(a**2*(x**2 - y**2))**(-1)`.  
+
+**Step 5 – Final assembly**  
+
+rv = _keep_coeff(cont=2, p). This gives `2*x/(a**2*(x**2 - y**2))`.  
+
+But symmetrically:  
+Original: `2*x/(a**2*x**2 - a**2*y**2)` = `2*x/(a**2*(x**2 - y**2))`.  
+
+Seems factor_terms did not factor denominator further; maybe it tries common factors? The output for `factor_terms` on rational expressions typically pulls out the gcd. Here gcd of numerator and denominator polynomials is 1, so output should be same as input but in canonical Mul form.  
+
+Thus output = `2*x/(a**2*x**2 - a**2*y**2)` in SymPy form. When printed, it is: `2*x/(a**2*x**2 - a**2*y**2)`.
+
+Given typical SymPy `str` output, it might be `2*x/(a**2*x**2 - a**2*y**2)`.  
+
+But is it possible factor_terms factors denominator as `a**2*(x - y)*(x + y)`? Let's check: `do` on `x**2 - y**2` did not factor, because factor_terms doesn’t call factor(); it only does gcd_terms which tries to find common factors among terms, but here each term has no common factor besides 1. So factorization is not performed. So output remains original expression.  
+
+So final: `"output": "2*x/(a**2*x**2 - a**2*y**2)"`.
+
+[OUTPUT]
+```
+{
+    "output": "2*x/(a**2*x**2 - a**2*y**2)"
+}
+```
+[/OUTPUT]

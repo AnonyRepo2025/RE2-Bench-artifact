@@ -1,0 +1,97 @@
+We have this output after the `_new` call:
+
+```
+"_shape": {},
+"_array": null,
+"_rank": 2,
+"_loop_size": "4"
+```
+
+Some points:
+
+- `_rank` = 2 means the input shape must have length 2 (like `(rows, cols)`).
+- `_loop_size` = 4 means total elements = 4 → `shape[0] * shape[1] = 4`.
+- `_shape` is an empty dict (`{}`) in the output. That’s strange — but maybe in their output format, a Sympy `Tuple` is serialized to `{}` because it’s not directly JSON serializable. So we ignore exact `_shape` representation.
+- `_array` is `null` — maybe meaning list is empty or serialization failed? But we know from loop_size=4 there must be 4 elements.
+
+Now think about input:
+
+`iterable` is in the structure as a Matrix with `rows`, `cols`, `_mat`.
+
+The possible rows/cols to get 4 elements:
+
+- (2,2) → 4 elements. In the `_mat` there would be 4 entries.
+- (1,4) or (4,1) also product=4.
+
+But in the input structure given, we see `"iterable": { "rows": XXX, "cols": XXX, "_mat": XXX }`.
+
+It’s a Matrix. The `_mat` in Matrix is a flat list of elements in row-major order for dense matrices, but for `ImmutableDenseNDimArray` construction, `_handle_ndarray_creation_inputs` will detect a Matrix and convert to a flat list, and shape from matrix shape unless shape is explicitly given.
+
+If `shape` is given as `(2,2)`, the loop_size=4 fits.
+
+What about `_shape` being `{}`? Possibly it means `shape` argument to `_new` was a `Tuple` that serialized to `{}` in their output — so ignore.
+
+If shape=(2,2), then Matrix could be 2x2, with 4 elements.
+
+What should be in `_mat`? Probably integers 0,1,2,3 or similar for a test case? But output didn't give values. We might guess it’s just some 2x2 matrix.
+
+Also, check classmethod: `_new(cls, iterable, shape, **kwargs)` — the structure’s `args` has `cls`, `iterable`, `shape`. So cls is given in the structure part — we’re not asked to fill that, just the iterable’s rows, cols, _mat and shape.
+
+Since `shape` is an argument to `_new` here, and rank=2 -> len(shape)=2. loop_size=4 -> product=4.
+
+We don’t know exact shape values except product=4 and rank=2. Might be (2,2).
+
+The matrix must be 2x2 to match shape if shape not given? Or shape argument could override. In `_handle_ndarray_creation_inputs`, if shape is given, it will reshape flat list accordingly.
+
+Let’s assume simple guess: matrix 2x2 with elements [0,1,2,3], shape=(2,2).  
+
+But in the given structure, "shape" is a separate key in args, not in iterable. Since it's not a dict in output (it became tuple), possibly input was a tuple `(2, 2)` — but in structure we need to fill XXX for shape: the placeholder is `"shape": XXX`, so we put `[2, 2]` (JSON list) or tuple? The structure example had output `"_shape": {}` which means shape was a sympy Tuple — but here in input, before conversion, shape could be tuple (2,2), which is fine.
+
+Thus:
+
+- rows = 2
+- cols = 2
+- _mat = [0,1,2,3] (flat list for Matrix in sympy is list of elements)
+
+But wait: Matrix's `_mat` is a flat list of elements in row-major order.
+
+Also `_loop_size`="4" — could be string in output? Probably their serialization turned int 4 to string "4". So it's int 4.
+
+Thus final guess for input:
+
+- iterable: Matrix(2,2,[0,1,2,3])
+- shape: (2,2)
+
+Put into structure.
+
+Final:
+
+[INPUT]
+{
+    "self": {},
+    "args": {
+        "cls": {
+            "__module__": "sympy.tensor.array.dense_ndim_array",
+            "__doc__": null,
+            "__new__": {},
+            "_new": {},
+            "__setitem__": {},
+            "as_mutable": {},
+            "_explicit_class_assumptions": {},
+            "default_assumptions": {
+                "_generator": {}
+            },
+            "_prop_handler": {}
+        },
+        "iterable": {
+            "rows": 2,
+            "cols": 2,
+            "_mat": [0, 1, 2, 3]
+        },
+        "shape": [2, 2]
+    },
+    "kwargs": {}
+}
+[/INPUT]
+
+That would produce rank=2, loop_size=4; shape becomes Tuple, array becomes [0,1,2,3].

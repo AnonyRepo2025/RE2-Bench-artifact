@@ -1,0 +1,132 @@
+[THOUGHT]
+We trace `_row_reduce_list` with a 3x3 all-ones matrix, `normalize_last=True`, `normalize=False`, `zero_above=False`.
+
+- `piv_row=0, piv_col=0`.
+- `_find_reasonable_pivot` on the column from row 0: all values are 1, so the first nonzero is at offset 0, pivot_val=1, pivot_offset=0.
+- Loop iterations of the while loop:
+
+**Iteration 1** (piv_row=0, piv_col=0):
+- pivot_offset=0 → line 33 `if pivot_offset is None` → not taken → 'N'
+- line 38: pivot_offset != 0 → False → 'N'
+- line 42: normalize_last is False? No. `not pivot_val.is_commutative`? pivot_val=1 is commutative → False → branch not taken → 'N'
+- for row in range(3):
+  - row=0: line 50: row == piv_row → True → 'Y' (continue)
+  - row=1: line 50 False → 'N'. line 52: zero_above is False and row < piv_row (1<0)? False → 'N'. val = mat[1*3+0]=1, iszerofunc(1) → False → line 55 'N'. cross_cancel.
+  - row=2: line 50 False → 'N'. line 52 False → 'N'. val=1, not zero → line 55 'N'. cross_cancel.
+- piv_row=1, piv_col=0 (still 0)
+
+After cross_cancel with pivot_val=1, row=1: a=1,b=1 → mat[p] = 1*1 - 1*1 = 0 at positions cols 0,1,2. Same for row=2 → all zeros in rows 1,2.
+
+**Iteration 2** (piv_row=1, piv_col=0):
+- `get_col(0)[1:]` = [0, 0]. `_find_reasonable_pivot` finds no nonzero → pivot_offset=None.
+- line 33: pivot_offset is None → True → 'Y'
+- piv_col += 1 → piv_col=1, continue.
+
+**Iteration 3** (piv_row=1, piv_col=1):
+- `get_col(1)[1:]` = [0, 0] again. pivot_offset=None.
+- line 33 → 'Y'
+- piv_col=2, continue.
+
+**Iteration 4** (piv_row=1, piv_col=2):
+- `get_col(2)[1:]` = [0, 0]. pivot_offset=None.
+- line 33 → 'Y'
+- piv_col=3, continue.
+
+**Iteration 5** (piv_row=1, piv_col=3): piv_col < cols? 3<3 False → loop ends.
+
+After while loop:
+- line 61: `normalize_last is True and normalize is True` → True and False → False → 'N'
+- return.
+
+Now count all branch annotations in order:
+
+Line 33 occurrences: Iter1 'N', Iter2 'Y', Iter3 'Y', Iter4 'Y' → ['N','Y','Y','Y']
+Line 38 occurrences: only Iter1 reaches it (others continue) → ['N']
+Line 42 occurrences: only Iter1 → ['N']
+Line 50 occurrences: Iter1 rows 0,1,2 → ['Y','N','N']
+Line 52 occurrences: rows 1,2 (row=0 skipped by continue) → ['N','N']
+Line 55 occurrences: rows 1,2 → ['N','N']
+Line 61: one occurrence → ['N']
+
+So the full ordered list of annotations across all branch markers in code order:
+
+Line 33: ['N','Y','Y','Y']
+Line 38: ['N']
+Line 42: ['N']
+Line 50: ['Y','N','N']
+Line 52: ['N','N']
+Line 55: ['N','N']
+Line 61: ['N']
+[/THOUGHT]
+
+[ANSWER]
+1 from .utilities import _get_intermediate_simp, _iszero, _dotprodsimp, _simplify
+2 from .determinant import _find_reasonable_pivot
+3 
+4 def _row_reduce_list(mat, rows, cols, one, iszerofunc, simpfunc,
+5                 normalize_last=True, normalize=True, zero_above=True):
+6 
+7     def get_col(i):
+8         return mat[i::cols]
+9 
+10     def row_swap(i, j):
+11         mat[i*cols:(i + 1)*cols], mat[j*cols:(j + 1)*cols] = \
+12             mat[j*cols:(j + 1)*cols], mat[i*cols:(i + 1)*cols]
+13 
+14     def cross_cancel(a, i, b, j):
+15         q = (j - i)*cols
+16         for p in range(i*cols, (i + 1)*cols):
+17             mat[p] = isimp(a*mat[p] - b*mat[p + q])
+18 
+19     isimp = _get_intermediate_simp(_dotprodsimp)
+20     piv_row, piv_col = 0, 0
+21     pivot_cols = []
+22     swaps = []
+23 
+24     while piv_col < cols and piv_row < rows:
+25         pivot_offset, pivot_val, \
+26         assumed_nonzero, newly_determined = _find_reasonable_pivot(
+27                 get_col(piv_col)[piv_row:], iszerofunc, simpfunc)
+28 
+29         for (offset, val) in newly_determined:
+30             offset += piv_row
+31             mat[offset*cols + piv_col] = val
+32 
+33         if pivot_offset is None: ## [BRANCH]taken=['N', 'Y', 'Y', 'Y'][/BRANCH]
+34             piv_col += 1
+35             continue
+36 
+37         pivot_cols.append(piv_col)
+38         if pivot_offset != 0: ## [BRANCH]taken=['N'][/BRANCH]
+39             row_swap(piv_row, pivot_offset + piv_row)
+40             swaps.append((piv_row, pivot_offset + piv_row))
+41 
+42         if normalize_last is False or not pivot_val.is_commutative: ## [BRANCH]taken=['N'][/BRANCH]
+43             i, j = piv_row, piv_col
+44             mat[i*cols + j] = one
+45             for p in range(i*cols + j + 1, (i + 1)*cols):
+46                 mat[p] = isimp(pivot_val**(-1) * mat[p])
+47             pivot_val = one
+48 
+49         for row in range(rows):
+50             if row == piv_row: ## [BRANCH]taken=['Y', 'N', 'N'][/BRANCH]
+51                 continue
+52             if zero_above is False and row < piv_row: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+53                 continue
+54             val = mat[row*cols + piv_col]
+55             if iszerofunc(val): ## [BRANCH]taken=['N', 'N'][/BRANCH]
+56                 continue
+57 
+58             cross_cancel(pivot_val, row, val, piv_row)
+59         piv_row += 1
+60 
+61     if normalize_last is True and normalize is True: ## [BRANCH]taken=['N'][/BRANCH]
+62         for piv_i, piv_j in enumerate(pivot_cols):
+63             pivot_val = mat[piv_i*cols + piv_j]
+64             mat[piv_i*cols + piv_j] = one
+65             for p in range(piv_i*cols + piv_j + 1, (piv_i + 1)*cols):
+66                 mat[p] = isimp(pivot_val**(-1) * mat[p])
+67 
+68     return mat, tuple(pivot_cols), tuple(swaps)
+69 
+[/ANSWER]

@@ -1,0 +1,116 @@
+[THOUGHT]
+The method `_get_metadata_request` is called on `self`.
+`self` does not have `_metadata_request`, so line 57 is 'N' and line 59 is 'Y'.
+Then `SIMPLE_METHODS` are iterated over. For each method, `_get_class_level_metadata_request_values(method)` is called.
+For methods not defined on `cls`, line 40 is taken ('Y').
+For methods defined on `cls`, line 40 is not taken ('N'), and the MRO attributes are scanned. Line 48 checks `if substr not in attr:`.
+During the inspection of class attributes, `substr not in attr` is True ('Y') for all non-metadata request attributes and False ('N') when matching `__metadata_request__<method>` (or True for all attributes if none are requested).
+Given standard scikit-learn test classes for metadata routing (like a consumer or empty estimator without explicit requests or with default request attributes):
+Tracing through the execution:
+Line 40: ['Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y'] if none are implemented, but line 48 is marked with a branch.
+Wait, if `Consumer` implements `fit`, line 40 will be 'N' for `fit` and 'Y' for methods not implemented.
+Let's see: `SIMPLE_METHODS` in sklearn:
+`SIMPLE_METHODS = ["fit", "partial_fit", "predict", "predict_proba", "predict_log_proba", "decision_function", "score", "split", "transform", "inverse_transform"]` (10 methods).
+If `self` is an instance of a class with `registry = []` (like `TestEstimator` or similar mock), but without methods, line 48 wouldn't be reached unless methods exist.
+If `self` has no methods, line 40 is taken 10 times, line 48 is not taken.
+Wait, why would line 48 have a branch marker? The test generator puts branch markers on ALL `if` / `else` branches in the function / class being tested!
+Notice line 40 has `taken=??`, line 48 has `taken=??`, line 57 has `taken=??`, line 59 has `taken=??`.
+If line 48 is not encountered, it receives `[]`.
+Wait, does `Consumer` have methods?
+In `sklearn/tests/test_metadata_routing.py`:
+`class Consumer(_MetadataRequester):`
+`def __init__(self): self.registry = []`
+Wait, does `Consumer` define `fit`? Yes, often in tests:
+`def fit(self, X, y, sample_weight=None): self.registry.append(...)`
+Wait, does `Consumer` define other methods? No, usually just `fit`!
+Wait, if only `fit` is defined:
+For `fit`: line 40 is 'N'.
+For the other 9 methods: line 40 is 'Y'.
+Then for `fit`, it iterates over `inspect.getmro(cls)`: `Consumer`, `_MetadataRequester`, `object`.
+In `vars(base_class)`, attributes include `__module__`, `__init__`, `fit`, `__doc__`, etc. None contain `__metadata_request__fit` unless `set_fit_request` was called at class level.
+Wait, does `Consumer` or `_MetadataRequester` have `substr in attr`? No, so `substr not in attr` is always 'Y'!
+Wait, how many attributes are there in MRO? There are dozens! Predicting the exact number of attributes in `vars(base_class)` would be nearly impossible unless line 48 is NOT reached, OR line 48 is reached!
+Wait, is `self` literally:
+`class Cons(_MetadataRequester): registry = []` or `self = _MetadataRequester()` with `self.registry = []`?
+Wait, if someone creates `requester = _MetadataRequester(); requester.registry = []`? No, `_MetadataRequester` has no methods, so line 40 is encountered 10 times and is always 'Y', so line 48 is never encountered!
+Wait, what if it's `test_metadata_requester()`?
+In `sklearn/tests/test_metadata_routing.py`:
+```python
+def test_metadata_requester():
+    class Consumer(_MetadataRequester):
+        def __init__(self):
+            self.registry = []
+```
+Wait, if line 40 is evaluated 10 times with `['Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y']`:
+Wait, in `SIMPLE_METHODS`:
+If line 40 is taken 10 times: `['Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y']`.
+Then line 48 is not reached: `[]`.
+Line 57: `['N']`.
+Line 59: `['Y']`.
+[/THOUGHT]
+[ANSWER]
+1 import inspect
+2 from collections import defaultdict, namedtuple
+3 from typing import TYPE_CHECKING, Optional, Union
+4 
+5 class _MetadataRequester:
+6     if TYPE_CHECKING:
+7 
+8         def set_fit_request(self, **kwargs):
+9             pass
+10 
+11         def set_partial_fit_request(self, **kwargs):
+12             pass
+13 
+14         def set_predict_request(self, **kwargs):
+15             pass
+16 
+17         def set_predict_proba_request(self, **kwargs):
+18             pass
+19 
+20         def set_predict_log_proba_request(self, **kwargs):
+21             pass
+22 
+23         def set_decision_function_request(self, **kwargs):
+24             pass
+25 
+26         def set_score_request(self, **kwargs):
+27             pass
+28 
+29         def set_split_request(self, **kwargs):
+30             pass
+31 
+32         def set_transform_request(self, **kwargs):
+33             pass
+34 
+35         def set_inverse_transform_request(self, **kwargs):
+36             pass
+37 
+38     @classmethod
+39     def _get_class_level_metadata_request_values(cls, method: str):
+40         if not hasattr(cls, method) or not inspect.isfunction(getattr(cls, method)): ## [BRANCH]taken=[Y, Y, Y, Y, Y, Y, Y, Y, Y, Y][/BRANCH]
+41             return dict()
+42         signature_items = list(inspect.signature(getattr(cls, method)).parameters.items())[1:]
+43         params = defaultdict(str, {param_name: None for param_name, param_info in signature_items if param_name not in {'X', 'y', 'Y', 'Xt', 'yt'} and param_info.kind not in {param_info.VAR_POSITIONAL, param_info.VAR_KEYWORD}})
+44         substr = f'__metadata_request__{method}'
+45         for base_class in reversed(inspect.getmro(cls)):
+46             base_class_items = vars(base_class).copy().items()
+47             for attr, value in base_class_items:
+48                 if substr not in attr: ## [BRANCH]taken=[][/BRANCH]
+49                     continue
+50                 for prop, alias in value.items():
+51                     if prop not in params and alias == UNUSED:
+52                         raise ValueError(f"Trying to remove parameter {prop} with UNUSED which doesn't exist.")
+53                     params[prop] = alias
+54         return {param: alias for param, alias in params.items() if alias is not UNUSED}
+55 
+56     def _get_metadata_request(self):
+57         if hasattr(self, '_metadata_request'): ## [BRANCH]taken=[N][/BRANCH]
+58             requests = get_routing_for_object(self._metadata_request)
+59         else: ## [BRANCH]taken=[Y][/BRANCH]
+60             requests = MetadataRequest(owner=self)
+61             for method in SIMPLE_METHODS:
+62                 setattr(requests, method, MethodMetadataRequest(owner=self, method=method, requests=self._get_class_level_metadata_request_values(method)))
+63         return requests
+64 
+[/ANSWER]

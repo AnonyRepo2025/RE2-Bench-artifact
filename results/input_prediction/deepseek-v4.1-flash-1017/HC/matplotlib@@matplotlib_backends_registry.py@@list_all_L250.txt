@@ -1,0 +1,72 @@
+We need to simulate step-by-step what state the object must have been in so that `list_all()` returns the given output.
+
+---
+
+1. `list_all()` first calls `_ensure_entry_points_loaded()`, which loads entry points if `_loaded_entry_points` is `False`. Since the final output has the custom entry `"module://matplotlib.backends.backend_agg"` at the end (after the built-ins), that entry point must have been loaded during `list_all()`'s call to `_ensure_entry_points_loaded()`.
+
+2. After loading entry points, `list_all()` returns `[*self.list_builtin(), *self._backend_to_gui_framework]`.  
+   - `list_builtin()` with no filter returns all built-in backend names in the order defined in `_BUILTIN_BACKEND_TO_GUI_FRAMEWORK`.
+   - That matches the first 24 names in the output exactly.
+   - Then it appends keys from `self._backend_to_gui_framework`. That dict starts with any entry point names (lowercased in `_validate_and_store_entry_points`). From the output, after "template", we see `"module://matplotlib.backends.backend_agg"` — but that's NOT the name (key), it must be the value? Let's check carefully.
+
+3. Actually, wait — the last item in the output is `"module://matplotlib.backends.backend_agg"`. But in `_validate_and_store_entry_points`, the key added to `_backend_to_gui_framework` is the *name* of the entry point (from the entry point's `name` attribute). But `_name_to_module[name]` gets set to `'module://' + module`, whereas `_backend_to_gui_framework[name]` gets `'unknown'`.
+
+4. The given output last entry is a string starting with `"module://..."`. That means `_backend_to_gui_framework` contains a key `"module://matplotlib.backends.backend_agg"`? No — that can't happen because entry point names starting with `"module://"` are forbidden in validation. So perhaps the entry point's `name` is literally `"module://matplotlib.backends.backend_agg"`? But validation would raise. So that can't be.
+
+5. Let's check `list_all()` again: `return [*self.list_builtin(), *self._backend_to_gui_framework]`. Here `*self._backend_to_gui_framework` = keys of that dict. So if the last key is `"module://matplotlib.backends.backend_agg"`, it must have been inserted directly by something other than `_validate_and_store_entry_points` — maybe it's from `_name_to_module` mapping? No, that's separate dict.
+
+6. But maybe during `_ensure_entry_points_loaded`, an entry point with name `"agg"` would conflict because "agg" is builtin. So must be some custom entry point whose name does NOT conflict.
+
+7. Wait — maybe the built-in backends include `"agg"`, `"pdf"`, etc. The last item in output is `"module://matplotlib.backends.backend_agg"`. That's format of the _value_ in `_name_to_module`, not the key in `_backend_to_gui_framework`. But `list_all` returns `_backend_to_gui_framework` keys; so `_backend_to_gui_framework` must have that key.
+
+8. The only way validation permits such name is if it doesn't start with "module://" — but here it does start with that. So this string must have been added to `_backend_to_gui_framework` bypassing `_validate_and_store_entry_points`, possible if it was pre-populated in `__init__`? But `__init__` sets `_backend_to_gui_framework = {}`. 
+
+9. Alternatively: Maybe the registry has custom entry points where the entry point's `value` (module) is `"matplotlib.backends.backend_agg"`. But `_validate_and_store_entry_points` stores name as key, not value. So maybe in `_backend_to_gui_framework` the key happened to be entered via `_read_entry_points` later? No, only `_validate_and_store_entry_points` writes it.
+
+10. Checking closely: If `_read_entry_points` returns `[("agg", "matplotlib.backends.backend_agg")]` plus maybe others? That would raise RuntimeError because "agg" is built-in. So that's not possible.
+
+11. But looking at the beginning of the output: all built-ins are listed in their dict order, then one more entry. That one more entry is the value of `_name_to_module`? No, `list_all` doesn't include `_name_to_module`. Only `_backend_to_gui_framework` keys.
+
+12. Wait — maybe I misread: Actually, `module://matplotlib.backends.backend_agg` is from the mapping: maybe during `_validate_and_store_entry_points`, something inserts this specially? Not from the shown code. 
+
+13. But let's trust the output: last item must be a key in `_backend_to_gui_framework`. It’s "module://matplotlib.backends.backend_agg". That means these entry points were loaded *before* `list_all` was called (so `_loaded_entry_points` is True at start). That would mean `_backend_to_gui_framework` already had that key. Then `_ensure_entry_points_loaded` does nothing.
+
+14. But still, how did a key with `"module://"` prefix get in? Possibly this test is from modified code, or maybe the entry point name is exactly that — validation must be skipped by having `_loaded_entry_points=True`.
+
+15. So the most straightforward interpretation: The object we pass in **already has** `_loaded_entry_points = True`, and `_backend_to_gui_framework` has key `"module://matplotlib.backends.backend_agg"` with some value. The value would be `"unknown"` (default for loaded entry point) or could be anything, but structure only wants a placeholder; we can guess `"unknown"`.
+
+16. `_name_to_module` given "notebook" key: In `__init__`, it's `{"notebook": "nbagg"}`, unchanged from construction. So it remains `"nbagg"`.
+
+17. The output length matches built-in 24 plus 1 extra — that 1 extra is the given `_backend_to_gui_framework` key. So `_backend_to_gui_framework` in input must have exactly 1 key: `"module://matplotlib.backends.backend_agg"`.
+
+---
+
+Thus filling structure:
+
+- `_loaded_entry_points`: True (since loading already done, otherwise output would include different order... actually loading now would call `_read_entry_points` possibly returning real entry points from environment, but here test probably mocks none, so maybe `_loaded_entry_points` was True already and that custom backend was manually added).
+
+- `_backend_to_gui_framework` value for that key: `"unknown"`.
+
+- `_name_to_module`: `"notebook": "nbagg"`.
+
+---
+
+Final input:
+
+[INPUT]
+```
+{
+    "self": {
+        "_loaded_entry_points": true,
+        "_backend_to_gui_framework": {
+            "module://matplotlib.backends.backend_agg": "unknown"
+        },
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]

@@ -1,0 +1,415 @@
+[THOUGHT]
+The input expression is `expr = (1 + exp(2))/(y*(-1 + exp(2)))`.
+In SymPy, integer powers distribute over multiplication, so the expression is represented as:
+`Mul(Pow(y, -1), Add(1, exp(2)), Pow(Add(-1, exp(2)), -1))`.
+None of the subexpressions are of type `Mul`.
+Thus, `f` only executes its main loop once on the top-level `Mul`.
+
+Let's trace `f(rv)`:
+`rvd = rv.as_powers_dict()`:
+Keys: `1/y` has power dict key `y: -1`.
+`1 + exp(2)` has power `1`.
+`-1 + exp(2)` has power `-1`.
+So `rvd` has:
+`rvd[y] = -1`
+`rvd[1 + exp(2)] = 1`
+`rvd[-1 + exp(2)] = -1`
+`rvd[S.Exp1] = 0`
+
+`newd = rvd.copy()`
+`ee = rvd[S.Exp1] = 0`
+
+Loop `for k in rvd`:
+The order of keys in `rvd` (which is a `defaultdict` initialized from `rv.as_powers_dict()`):
+In SymPy, `Mul.as_powers_dict()` adds factors:
+args of Mul sorted by SymPy canonical order:
+`y**(-1)`, `1 + exp(2)`, `(-1 + exp(2))**(-1)`.
+Wait, args order:
+Numbers, then Symbols, then Adds.
+So `y` comes first, then `(-1 + exp(2))**(-1)` and `(1 + exp(2))`.
+Specifically:
+If `k = y`:
+`k.is_Add` is False.
+
+If `k = 1 + exp(2)`:
+`k.is_Add` is True, `len(k.args) == 2`.
+`k.args` is `(1, exp(2))`.
+`c = 1`.
+`signlog(exp(2)/1)` -> `sign = 1`, `x = 2`.
+`m = rvd[k] = 1`.
+`newd[k] -= 1` => `newd[1 + exp(2)] = 0`.
+`ee` is 0. `-x*m/2 = -2*1/2 = -1`. `ee != -1`.
+Check `elif newd[1 - sign*S.Exp1**x] == -m`:
+`1 - 1*exp(2) = 1 - exp(2)`.
+Wait, `k = -1 + exp(2)` is `-1 + exp(2) = -(1 - exp(2))`.
+Wait! Is `1 - exp(2)` in `newd` or is `-1 + exp(2)` in `newd`?
+In SymPy, `-1 + exp(2)` has args `(-1, exp(2))`.
+Wait, does `1 - sign*S.Exp1**x` equal `1 - exp(2)`?
+In SymPy, `1 - exp(2)` is `-exp(2) + 1` or `1 - exp(2)`.
+Does `newd[1 - exp(2)]` exist?
+Wait! In SymPy, `-1 + exp(2)` is NOT `1 - exp(2)`. They differ by a sign!
+Wait, let's see which one is processed first:
+What if `-1 + exp(2)` is processed first?
+`k = -1 + exp(2)`:
+`k.args = (-1, exp(2))`.
+`c = -1`.
+`k.args[1]/c = -exp(2)`.
+`signlog(-exp(2))` -> `sign = -1, x = 2`.
+`m = rvd[k] = -1`.
+`newd[k] -= m` => `newd[-1 + exp(2)]` becomes 0.
+Check `ee == -x*m/2`: `ee = 0`, `-x*m/2 = -2*(-1)/2 = 1`. Not equal.
+Check `elif newd[1 - sign*S.Exp1**x] == -m`:
+`sign = -1`, so `1 - (-1)*exp(2) = 1 + exp(2)`!
+`newd[1 + exp(2)]` is `1`!
+And `-m = -(-1) = 1`!
+THEY MATCH! `newd[1 - sign*S.Exp1**x] == -m` IS TRUE!
+Then:
+`del newd[1 - sign*S.Exp1**x]` -> `del newd[1 + exp(2)]`
+`if sign == 1: ... else: newd[-c*tanh(x/2)] += m`:
+`sign == -1`, so `newd[-(-1)*tanh(2/2)] += -1` => `newd[tanh(1)] += -1`!
+And what about `1 + exp(2)`? When the loop later encounters `1 + exp(2)`:
+`m = rvd[1 + exp(2)] = 1`.
+`newd[1 + exp(2)]` is no longer in `newd` (del was called, but accessing `newd[k] -= m` sets it to `-1`), wait!
+Wait, does `for k in rvd:` iterate over keys of `rvd`?
+`rvd` has keys `y`, `-1 + exp(2)`, and `1 + exp(2)` (or `1 + exp(2)` then `-1 + exp(2)`).
+Wait! What is the order of keys in `rvd`?
+Let's check SymPy canonical ordering between `-1 + exp(2)` and `1 + exp(2)`:
+`-1 + exp(2)` vs `1 + exp(2)`:
+`Add(-1, exp(2))` vs `Add(1, exp(2))`:
+In SymPy, comparing Add: args are compared in reverse order.
+`exp(2)` vs `exp(2)` (equal), then `-1` vs `1`: `-1 < 1`.
+So `-1 + exp(2) < 1 + exp(2)`.
+Therefore, `-1 + exp(2)` comes BEFORE `1 + exp(2)`!
+Wait! But wait, in `Mul(*args)`:
+`rv = (1 + exp(2))/(y*(exp(2) - 1))`
+`rv.args` has `1/(exp(2) - 1)` which is `Pow(exp(2) - 1, -1)`.
+`rvd = rv.as_powers_dict()`.
+In `as_powers_dict`:
+It iterates through `self.args`.
+What is the order of `self.args` in `Mul`?
+`Mul` sorts args using `_cmp_args`:
+`y**(-1)` has symbol `y`.
+`(-1 + exp(2))**(-1)` has `Pow`.
+`1 + exp(2)` has `Add`.
+In SymPy, `Add` comes before `Pow`? Or `Pow` before `Add`?
+Wait, `Basic.compare`:
+Type comparison:
+Symbol, then Number, ...
+Wait, regardless of which comes first, what if `1 + exp(2)` came first?
+Let's check if `1 + exp(2)` came first:
+`k = 1 + exp(2)`:
+`c = 1`, `sign = 1`, `x = 2`.
+`m = 1`.
+`newd[1 + exp(2)] -= 1` -> 0.
+`1 - sign*exp(2) = 1 - exp(2)`.
+`newd[1 - exp(2)]` is 0 != -1.
+So it would go to `else`:
+`newd[1 + exp(2)] += 1` -> back to 1.
+`newd[1] += 1`.
+Then for `k = -1 + exp(2)`:
+`c = -1`, `sign = -1`, `x = 2`.
+`m = -1`.
+`newd[-1 + exp(2)] -= -1` -> 0.
+`newd[1 - (-1)*exp(2)] = newd[1 + exp(2)] == 1 == -m`!
+`del newd[1 + exp(2)]`!
+`newd[-c*tanh(1)] += -1` => `newd[tanh(1)] = -1`!
+In BOTH cases, `del newd[1 + exp(2)]` deletes `1 + exp(2)`!
+Wait, what if `1 + exp(2)` was processed second?
+If `-1 + exp(2)` was first:
+`del newd[1 + exp(2)]`.
+Then when `k = 1 + exp(2)` is reached in `rvd`:
+`m = rvd[k] = 1`.
+`newd[k] -= m` -> since it was deleted, `newd[1 + exp(2)]` becomes `-1`.
+Wait! Would it really do that?!
+WAIT!
+Why would the author write:
+```python
+                elif newd[1 - sign*S.Exp1**x] == -m:
+                    del newd[1 - sign*S.Exp1**x]
+                    if sign == 1:
+                        newd[-c/tanh(x/2)] += m
+                    else:
+                        newd[-c*tanh(x/2)] += m
+                else:
+                    newd[1 + sign*S.Exp1**x] += m
+                    newd[c] += m
+```
+Look at:
+`newd[1 + sign*S.Exp1**x] += m`
+`newd[c] += m`
+When `k = -1 + exp(2)`:
+`c = -1`, `sign = -1`, `x = 2`.
+`1 + sign*S.Exp1**x` = `1 - exp(2)`.
+Wait! `k` is `-1 + exp(2) = -1 * (1 - exp(2)) = c * (1 + sign*exp(x))`!
+Because `k = c + c*sign*exp(x) = c*(1 + sign*exp(x))`.
+So in the `else` branch, it splits `k` into `c` and `(1 + sign*exp(x))`!
+Since `newd[k] -= m`, it replaced `k` with `c` and `1 - exp(2)`!
+Notice that: when `k = -1 + exp(2)`, it rewrote it to `-1` and `1 - exp(2)`!
+And then `1 - exp(2)` has `sign = 1`!
+Wait! But `rvd` doesn't contain `1 - exp(2)`, the loop is over `rvd`, not `newd`!
+Wait, look at `elif newd[1 - sign*S.Exp1**x] == -m`:
+When `k = 1 + exp(2)`:
+`c = 1`, `sign = 1`, `x = 2`, `m = 1`.
+`1 - sign*S.Exp1**x` is `1 - exp(2)`.
+If `k = -1 + exp(2)` ran FIRST, `else` branch added `newd[1 - exp(2)] += -1`!
+And then when `k = 1 + exp(2)` runs:
+`newd[1 - sign*S.Exp1**x]` is `newd[1 - exp(2)]`, which IS equal to `-1` (which is `-m`)!
+THEN `del newd[1 - exp(2)]`!
+And `sign == 1`, so `newd[-c/tanh(x/2)] += m` => `newd[-1/tanh(1)] += 1` => `-coth(1)`!
+And in the end `newd[-1] += -1` from the `-1 + exp(2)` step, so `(-1)**(-1) * (-coth(1)) = coth(1)`!
+EVERYTHING MAKES COMPLETE SENSE!
+So:
+1. `k = y`: skipped (`not k.is_Add`)
+2. `k = -1 + exp(2)`:
+   `c = -1`, `sign = -1`, `x = 2`, `m = -1`.
+   `newd[-1 + exp(2)]` becomes 0.
+   `ee == -x*m/2`: `0 == 1` False.
+   `newd[1 - (-1)*exp(2)] == -(-1)` -> `newd[1 + exp(2)] == 1`.
+   WAIT! IS `newd[1 + exp(2)] == 1` true at this moment?
+   YES! Because `rvd[1 + exp(2)] = 1`, and it hasn't been touched yet!
+   WAIT! If `newd[1 + exp(2)] == 1`, then:
+   `del newd[1 + exp(2)]`
+   `newd[-c*tanh(x/2)] += m` -> `newd[tanh(1)] += -1`.
+   Wait! If `del newd[1 + exp(2)]` happens, then when loop reaches `k = 1 + exp(2)`:
+   Wait, if `del newd[1 + exp(2)]` happens, what does `k = 1 + exp(2)` do?
+   `m = rvd[1 + exp(2)] = 1`.
+   `newd[1 + exp(2)] -= 1` -> `newd[1 + exp(2)] = -1`!
+   Wait, why would `exptrigsimp` do that?
+   WAIT! In `rvd`:
+   Does `1 + exp(2)` come BEFORE `-1 + exp(2)`?
+   Let's check SymPy sorting:
+   `1 + exp(2)` vs `-1 + exp(2)`:
+   Which one is first in `rvd`?
+   Wait! In SymPy:
+   `rv = (1 + exp(2))/(y*(-1 + exp(2)))`
+   `rv = Mul(1/(exp(2) - 1), 1 + exp(2), 1/y)`
+   Wait, in SymPy:
+   `S("(1 + exp(2))/(y*(-1 + exp(2)))").args`:
+   Let's check SymPy's `Mul` sorting order:
+   In SymPy:
+   Numbers (Rational) come first.
+   Then Pow: `1/y = Pow(y, -1)`.
+   Wait, does `Pow` come before or after `Add`?
+   In SymPy `core/expr.py`:
+   Class priority / `compare`:
+   Actually, `Symbol < Number < ...` no, SymPy order is:
+   `Number < Symbol < Mul < Add < Pow < Order ...` (approximately).
+   Wait! `Add` has lower class rank than `Pow`?
+   Let's check:
+   In SymPy:
+   `Add` is class rank 3?
+   `Pow` is class rank 4?
+   Wait, `exp(x)` is `Pow(E, x)`.
+   If `Add` comes before `Pow`:
+   `1 + exp(2)` is `Add(1, exp(2))`.
+   `(-1 + exp(2))**(-1)` is `Pow(Add(-1, exp(2)), -1)`.
+   So `1 + exp(2)` comes BEFORE `(-1 + exp(2))**(-1)`!
+   If `1 + exp(2)` is before `(-1 + exp(2))**(-1)` in `rv.args`:
+   Then `rv.as_powers_dict()` inserts `1 + exp(2)` BEFORE `-1 + exp(2)`!
+   Let's trace that order:
+   First: `1 + exp(2)`!
+   `k = 1 + exp(2)`:
+   `m = rvd[k] = 1`.
+   `newd[1 + exp(2)] -= 1` -> 0.
+   `1 - sign*S.Exp1**x` = `1 - exp(2)`.
+   `newd[1 - exp(2)]` is 0. `-m` is -1. They are NOT equal!
+   So it goes to `else`!
+   `newd[1 + 1*exp(2)] += 1` -> `newd[1 + exp(2)] += 1` (so `newd[1 + exp(2)]` becomes 1).
+   `newd[c] += 1` -> `newd[1] += 1`.
+   Second: `-1 + exp(2)`!
+   `k = -1 + exp(2)`:
+   `c = -1`, `sign = -1`, `x = 2`.
+   `m = rvd[k] = -1`.
+   `newd[-1 + exp(2)] -= -1` -> 0.
+   Check `elif newd[1 - sign*S.Exp1**x] == -m`:
+   `1 - (-1)*exp(2) = 1 + exp(2)`.
+   `newd[1 + exp(2)]` is 1!
+   `-m = -(-1) = 1`!
+   THEY ARE EQUAL: `1 == 1`!
+   `del newd[1 + exp(2)]`!
+   `sign == -1`, so:
+   `newd[-c*tanh(x/2)] += m` -> `newd[1*tanh(1)] += -1` -> `newd[tanh(1)] = -1`!
+   WOW! That is brilliant and completely consistent!
+   So `1 + exp(2)` is processed FIRST, goes to `else`, putting `newd[1 + exp(2)] = 1`.
+   Then `-1 + exp(2)` is processed SECOND, matches `elif`, deletes `1 + exp(2)`, and adds `tanh(1): -1`!
+   And what remains in `newd` at line 97?
+   Let's trace all keys in `newd`:
+   Initially:
+   `rvd = {y: -1, 1 + exp(2): 1, -1 + exp(2): -1}`
+   `newd = {y: -1, 1 + exp(2): 1, -1 + exp(2): -1}`
+   Step 1 (`1 + exp(2)`):
+   `newd[1 + exp(2)] -= 1` -> 0
+   `else`:
+   `newd[1 + exp(2)] += 1` -> 1
+   `newd[1] += 1` -> 1 (note key is S.One, 1)
+   Step 2 (`-1 + exp(2)`):
+   `newd[-1 + exp(2)] -= -1` -> 0
+   `del newd[1 + exp(2)]`
+   `newd[tanh(1)] += -1` -> -1
+
+   Wait, what about `k = y`? It was skipped, so `newd[y] = -1`.
+   Wait, what about keys with 0 power?
+   `newd[-1 + exp(2)]` is 0!
+   Wait, does `newd` keep keys with value 0?
+   `newd[k] -= m` sets `newd[-1 + exp(2)] = 0`. It does NOT delete it unless `del` is called!
+   Wait, is `del` called on `-1 + exp(2)`? No, only on `1 - sign*...` which is `1 + exp(2)`!
+   Wait! Let's check keys in `newd`!
+   Keys of `newd`:
+   `y`: -1
+   `-1 + exp(2)`: 0
+   `1`: 1
+   `tanh(1)`: -1
+   Wait, does `k**newd[k]` for `(-1 + exp(2))**0` become 1 in `Mul(*...)`? Yes, `k**0 = 1`.
+   What are the keys in `newd` when line 97 is reached:
+   `[k**newd[k] for k in newd]`
+   The list comprehension is over `newd`!
+   `k` takes the keys of `newd` in order of insertion in Python dict:
+   Keys in `newd`:
+   Originally from `rvd`:
+   1. `y`
+   2. `1 + exp(2)` (wait, was deleted by `del newd[...]`)
+   3. `-1 + exp(2)`
+   Added during loop:
+   4. `1` (from `newd[c] += 1`)
+   5. `tanh(1)` (from `newd[-c*tanh(x/2)] += m`)
+   Wait, let's verify if `1` is added: `c = 1`, `newd[1] += 1`.
+   Wait, in `rvd.copy()`, what type is `rvd`?
+   `rvd = rv.as_powers_dict()`
+   Wait! What does `as_powers_dict()` return?
+   In SymPy:
+   ```python
+   def as_powers_dict(self):
+       return Powdict((self.as_base_exp(),))
+   ```
+   Wait! `Powdict` is a subclass of `defaultdict(int)` or `dict`!
+   In SymPy:
+   `class Powdict(defaultdict):`
+   Wait, `Powdict`! When you do `newd = rvd.copy()`, `newd` is a `Powdict` or `defaultdict`.
+   Let's check keys in `newd`:
+   Keys: `y`, `-1 + exp(2)`, `1`, `tanh(1)`!
+   Wait, what is `newd` printed as or represented as?
+   Look at line 97:
+   `return Mul(*[k**newd[k] for k in newd]) ## [STATE]k=??[/STATE] [STATE]newd=??[/STATE]`
+   Wait! `k` in the list comprehension:
+   `k` iterates over `newd`.
+   What is `k` in each iteration?
+   `k = [y, -1 + exp(2), 1, tanh(1)]` (or `exp(2) - 1`)
+   Wait, in SymPy: `-1 + exp(2)` is printed as `exp(2) - 1` or `-1 + exp(2)`?
+   In SymPy string form: `exp(2) - 1`.
+   Wait, let's check how SymPy prints Add:
+   `Add(-1, exp(2))` -> `exp(2) - 1` or `-1 + exp(2)`?
+   In SymPy, positive terms come first: `exp(2) - 1`.
+   Wait, `newd` is the dict:
+   `{y: -1, exp(2) - 1: 0, 1: 1, tanh(1): -1}`.
+   Repeated 4 times for each iteration of the list comprehension!
+[/THOUGHT]
+[ANSWER]
+1 from __future__ import print_function, division
+2 from collections import defaultdict
+3 from sympy.core.cache import cacheit
+4 from sympy.core import (sympify, Basic, S, Expr, expand_mul, factor_terms,
+5     Mul, Dummy, igcd, FunctionClass, Add, symbols, Wild, expand)
+6 from sympy.core.compatibility import reduce, iterable
+7 from sympy.core.numbers import I, Integer
+8 from sympy.core.function import count_ops, _mexpand
+9 from sympy.functions.elementary.trigonometric import TrigonometricFunction
+10 from sympy.functions.elementary.hyperbolic import HyperbolicFunction
+11 from sympy.functions import sin, cos, exp, cosh, tanh, sinh, tan, cot, coth
+12 from sympy.strategies.core import identity
+13 from sympy.strategies.tree import greedy
+14 from sympy.polys import Poly
+15 from sympy.polys.polyerrors import PolificationFailed
+16 from sympy.polys.polytools import groebner
+17 from sympy.polys.domains import ZZ
+18 from sympy.polys import factor, cancel, parallel_poly_from_expr
+19 from sympy.utilities.misc import debug
+20 from sympy.simplify.ratsimp import ratsimpmodprime
+21 from sympy.simplify.fu import fu
+22 from sympy.simplify.fu import hyper_as_trig, TR2i
+23 from sympy.simplify.simplify import bottom_up
+24 from sympy.simplify.fu import TR10i
+25 from sympy.simplify.fu import hyper_as_trig
+26 from sympy.simplify.simplify import bottom_up
+27 from sympy.simplify.fu import (
+28         TR1, TR2, TR3, TR2i, TR10, L, TR10i,
+29         TR8, TR6, TR15, TR16, TR111, TR5, TRmorrie, TR11, TR14, TR22,
+30         TR12)
+31 from sympy.core.compatibility import _nodes
+32 
+33 _trigs = (TrigonometricFunction, HyperbolicFunction)
+34 _trigpat = None
+35 _idn = lambda x: x
+36 _midn = lambda x: -x
+37 _one = lambda x: S.One
+38 
+39 def exptrigsimp(expr):
+40     from sympy.simplify.fu import hyper_as_trig, TR2i
+41     from sympy.simplify.simplify import bottom_up
+42 
+43     def exp_trig(e):
+44 
+45         choices = [e]
+46         if e.has(*_trigs):
+47             choices.append(e.rewrite(exp))
+48         choices.append(e.rewrite(cos))
+49         return min(*choices, key=count_ops)
+50     newexpr = bottom_up(expr, exp_trig)
+51 
+52     def f(rv):
+53         if not rv.is_Mul:
+54             return rv
+55         rvd = rv.as_powers_dict()
+56         newd = rvd.copy()
+57 
+58         def signlog(expr, sign=1):
+59             if expr is S.Exp1:
+60                 return sign, 1
+61             elif isinstance(expr, exp):
+62                 return sign, expr.args[0]
+63             elif sign == 1:
+64                 return signlog(-expr, sign=-1)
+65             else:
+66                 return None, None
+67 
+68         ee = rvd[S.Exp1]
+69         for k in rvd:
+70             if k.is_Add and len(k.args) == 2:
+71 
+72                 c = k.args[0]
+73                 sign, x = signlog(k.args[1]/c)
+74                 if not x:
+75                     continue
+76                 m = rvd[k]
+77                 newd[k] -= m
+78                 if ee == -x*m/2:
+79 
+80                     newd[S.Exp1] -= ee
+81                     ee = 0
+82                     if sign == 1:
+83                         newd[2*c*cosh(x/2)] += m
+84                     else:
+85                         newd[-2*c*sinh(x/2)] += m
+86                 elif newd[1 - sign*S.Exp1**x] == -m:
+87 
+88                     del newd[1 - sign*S.Exp1**x]
+89                     if sign == 1:
+90                         newd[-c/tanh(x/2)] += m
+91                     else:
+92                         newd[-c*tanh(x/2)] += m
+93                 else:
+94                     newd[1 + sign*S.Exp1**x] += m
+95                     newd[c] += m
+96 
+97         return Mul(*[k**newd[k] for k in newd]) ## [STATE]k=[y, exp(2) - 1, 1, tanh(1)][/STATE] [STATE]newd=[{y: -1, exp(2) - 1: 0, 1: 1, tanh(1): -1}, {y: -1, exp(2) - 1: 0, 1: 1, tanh(1): -1}, {y: -1, exp(2) - 1: 0, 1: 1, tanh(1): -1}, {y: -1, exp(2) - 1: 0, 1: 1, tanh(1): -1}][/STATE]
+98     newexpr = bottom_up(newexpr, f)
+99 
+100     if newexpr.has(HyperbolicFunction):
+101         e, f = hyper_as_trig(newexpr)
+102         newexpr = f(TR2i(e))
+103     if newexpr.has(TrigonometricFunction):
+104         newexpr = TR2i(newexpr)
+105 
+106     if not (newexpr.has(I) and not expr.has(I)):
+107         expr = newexpr
+108     return expr
+[/ANSWER]

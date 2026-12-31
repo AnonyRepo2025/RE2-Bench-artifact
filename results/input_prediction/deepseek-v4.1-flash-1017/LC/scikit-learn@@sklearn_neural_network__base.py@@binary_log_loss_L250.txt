@@ -1,0 +1,84 @@
+We need to figure out what arrays `y_true`, `y_prob`, and `sample_weight` could produce the given binary log loss value.
+
+The function:
+- Clips probabilities to `eps` and `1 - eps`
+- Computes the log loss average weighted by `sample_weight` (default weights each sample equally if None).
+- Sums over axis=0 (if 1D arrays, just the scalar loss).
+- Since it’s `np.average(...).sum()`, if there’s only one output dimension, it just returns that averaged loss value.
+
+Given output 3.4222022694919696 — this is large for binary log loss; typical values are < 1 for reasonable probabilities. A value over 3 means probabilities are quite wrong (close to 0 for actual 1, or close to 1 for actual 0). The maximum log loss per sample is about 36 for float64 (due to eps ~ 2.22e-16, -log(eps) ~ 36.04). So 3.42 indicates moderately wrong predictions on average.
+
+We only have output; perhaps the simplest input is:
+- y_true = [1, 0] and y_prob = [0.01, 0.99] (very wrong predictions).
+Let's check:
+For y_true=1, y_prob=0.01 → loss ≈ -log(0.01) ≈ 4.605
+For y_true=0, y_prob=0.99 → loss ≈ -log(0.01) ≈ 4.605
+Average ≈ 4.605, not 3.42.
+
+We can try to solve: We need average(logloss) = 3.4222.
+
+Try [1, 0] with y_prob = [0.05, 0.95]:
+Loss1: -log(0.05) ≈ 2.9957
+Loss2: -log(0.05) ≈ 2.9957
+Avg ≈ 2.9957 (too small).
+
+Try y_prob = [0.03, 0.97]:
+-log(0.03) ≈ 3.50656 → Average still 3.50656 — close!  
+Our given is 3.42220, so even closer would be prob ≈ e^{-3.4222} ≈ 0.03264.  So if both probs wrong by same amount, y_prob = [0.03264, 0.96736] yields average 3.4222.
+
+Maybe they used specific numbers: 0.03 and 0.97 average = 3.50656; 0.033 and 0.967 → -log(0.033) ≈ 3.411. Slightly less than 3.4222.  
+
+Actually check e^{-3.4222} = approx 0.0327. So for two samples equally wrong, probability should be 0.0327 for class 1 and 0.9673 for class 0.
+
+We can choose y_true=[1,0], y_prob=[0.0327, 0.9673]. But numbers should be nice: perhaps [1,0] and [0.033, 0.967]:
+-log(0.033) = 3.411..., times 2 / 2 = 3.411; (slightly off).
+We can try y_true=[1,0], y_prob=[0.03,0.97] → 3.50656 (too big).  
+For exactly 3.422202..., we'd need probabilities ~ 0.03264; maybe [1,0] with prob [0.03264, 0.96736]. But such precise input is possible if y_prob from model, but typical normalization wouldn’t sum to 1 across classes per sample — but here y_prob is per-sample probability of class 1.
+
+But is there multiple samples? Could be three samples, to average out to this number. Let’s try with equal weights (sample_weight=None), loss = average over samples.
+
+Try 3 samples: y_true=[1,0,1], y_prob say [0.1,0.9,0.2]:
+-loss1=2.3026, loss2=2.3026, loss3=1.6094, avg=2.0718 not enough.
+
+We want avg=3.422, so average of -log(p) = 3.422 with p=prob of correct class? Actually each sample’s loss is:
+y=1: -log(p)
+y=0: -log(1-p).
+
+To get 3.422, need per sample avg ~3.422. So individual losses can vary. Maybe one sample very wrong loss ~10, two others ~0.13 each, works? But we just need possible input.
+
+We can pick 2 samples, loss sum = 6.8444:
+Say y_true=[1,1], y_prob=[0.02,0.5] → loss1=3.912, loss2=0.6931, avg=(3.912+0.6931)/2=2.3026. No.
+
+We want sum of losses (2 samples) = 6.8444. If both 3.4222 each — that’s easier: equal loss → prob correct=e^{-3.4222}≈0.0326 for both. For y_true=1, y_prob=0.0326; for y_true=0, y_prob=0.9674 (1-0.0326). Then each loss=3.4222.
+
+So simplest: y_true=[1,0], y_prob=[0.0326,0.9674] — equal weights shouldn’t affect avg. Sum of losses = 6.8444, average=3.4222. Sum over axis=0: just gives scalar 3.4222, then .sum() is same.
+
+But note: The function does `np.average(...).sum()` — if output of average is a scalar (0-d array), sum just returns same; possible input is 1D arrays length 2.
+
+We can set sample_weight=None for equal weight. So prediction:
+
+y_true = [1.0, 0.0] (or [1,0]), y_prob = [0.0326, 0.9674], sample_weight=None.
+
+That yields exactly the output (approx).
+
+We can test quickly: cliplog: loss1 = -log(0.0326) ≈ 3.4223, loss2 similar; average = 3.4223 (~ok). The required precision? The given is 3.422202269, maybe they used prob=0.03264..., but as long as our numbers match when simulated.
+
+Since structure expects JSON-serializable, we put those numbers.
+
+However, maybe nice decimal y_prob = [1/30, 29/30]? 1/30≈0.03333 loss=3.4012 avg 3.4012 not exact. Check e^{-3.422202}=0.032640..., so that's approx 1/30.64. Possibly they used 0.03264 exactly.
+
+But simplest: choose [1,0] and y_prob=[0.03264,1-0.03264], sample_weight=None.
+
+We could also use sample_weight to adjust average without changing probs; but the eq case is simplest.
+
+[INPUT]
+{
+    "self": {},
+    "args": {
+        "y_true": [1.0, 0.0],
+        "y_prob": [0.03264, 0.96736],
+        "sample_weight": null
+    },
+    "kwargs": {}
+}
+[/INPUT]

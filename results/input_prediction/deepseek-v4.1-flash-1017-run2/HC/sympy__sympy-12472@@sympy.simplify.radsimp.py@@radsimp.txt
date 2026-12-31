@@ -1,0 +1,69 @@
+We need to reverse-engineer the input for `radsimp` from its output `"1/(a - b)"`.
+
+- The function `radsimp(expr, symbolic=True, max_terms=4)` attempts to remove square roots from the denominator of algebraic expressions.
+- The output here is clean `1/(a - b)`, no radicals.
+
+Possible raw form before simplification could be something like:
+
+\[
+\frac{1}{a - b}
+\]
+already? But that wouldn't need `radsimp`. So they must have started with something like:
+
+\[
+\frac{a + b}{a^2 - b^2}
+\]
+where denominator has radicals hidden? Actually `a` and `b` may themselves be square roots? But no, output shows `a` and `b` as symbols, so a and b aren't squares in themselves.  
+But here `1/(a - b)` has no radical; maybe the input was \((\sqrt{a} + \sqrt{b})/(a - b)\) or something similar in structure so after rationalization it becomes \(1/(a - b)\).
+
+Actually let’s think: if we start with `1/(sqrt(a) - sqrt(b))`? Then radsimp would rationalize denominator by multiplying numerator and denominator by `sqrt(a) + sqrt(b)` giving \((\sqrt{a} + \sqrt{b})/(a-b)\). That’s not 1/(a-b).
+
+But output is exactly 1/(a - b). That means numerator 1, denominator a - b. Possibly the input was `1/(sqrt(a) + sqrt(b))`? Then rationalize: multiply by `sqrt(a) - sqrt(b)`, get `(sqrt(a) - sqrt(b))/(a - b)`. That’s not 1/(a-b) either.
+
+Wait, maybe input was `(sqrt(a) - sqrt(b))/(a - b)`? Simplification might cancel something? No, numerator isn't 1.
+
+Let’s check: output is just symbolic `1/(a - b)`. Could it have started with `1/(a - b)` exactly, but sympy still passes through unchanged? Possibly yes — radsimp returns unchanged if nothing has radicals or if simplification is trivial. But in that case, maybe the input was something like `1/(a - b)` already.
+
+But perhaps the input was `1/(sqrt(a)**2 - sqrt(b)**2)`? That would immediately simplify in normal sympy to 1/(a-b) before radsimp even processes? Actually `sqrt(a)**2` auto-simplifies to `a` unless `a` is negative? In sympy with symbols positive? By default `sqrt(a)**2` is `a` (principal root assumption?), no, actually `sqrt(a)**2` = `a`, yes.
+
+Or maybe input was `1/(a - b)`? So radsimp does nothing but returns same.
+
+But the function handles denominators with powers; it might try factoring etc.
+
+Better approach: possible that expr was \((a + b)/(a^2 - b^2)\). Then sympy would cancel to 1/(a-b) even without radsimp, so maybe not.
+
+Check code logic: for an expression with no radicals, `radsimp` still calls `handle(expr)` which for rational function might do gcd_terms etc — could simplify (a+b)/(a^2-b^2) to 1/(a-b) as output. Yes: `gcd_terms` might cancel common factors. Actually `fraction(handle(expr))` would first do `fraction(expr)` = (a+b, a^2-b^2), then pass to handle, handle sees denominator is Add, attempts to collect sqrt terms — none here. Then `_mexpand(d)` etc. Eventually `n,d = fraction(gcd_terms(_unevaluated_Mul(n, 1/d)))` — gcd_terms will factor (a^2-b^2) = (a-b)(a+b), cancel with numerator (a+b), result 1/(a-b). Yes! That matches.
+
+So plausible input: expr = (a + b)/(a**2 - b**2). And output after simplification 1/(a-b).
+
+Check: radsimp called with expr = (a+b)/(a**2 - b**2), symbolic=True, max_terms=4 default. Output 1/(a-b). Works.
+
+Thus to fill structure:
+
+- `self` empty (it's not a method, just function, so self={} as given).
+- `args.expr` = (a+b)/(a**2 - b**2) in sympy syntax — but the input in JSON format? Probably they want string representation in Python syntax? Since it's JSON input structure, maybe we put expression as a string `"(a + b)/(a**2 - b**2)"`. But example puts actual values in quotes. We'll put the Python expression string.
+
+But also `symbolic` default True and `max_terms` default 4 — if not changed, we can still specify them or leave absent? The structure has placeholders for kwargs symbolic and max_terms, so we must fill them. Since output can be achieved with defaults, we fill symbolic=True, max_terms=4.
+
+Check: they may not want defaults required? The structure includes them, so we put them.
+
+**Final answer**:
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "expr": "(a + b)/(a**2 - b**2)"
+    },
+    "kwargs": {
+        "symbolic": true,
+        "max_terms": 4
+    }
+}
+```
+[/INPUT]
+
+[THOUGHT]
+The output `1/(a - b)` suggests that the input expression had a common factor canceled between numerator and denominator. A simple candidate is `(a + b)/(a**2 - b**2)`, which sympy simplifies to `1/(a - b)` via `gcd_terms` inside `radsimp`. The default `symbolic=True` and `max_terms=4` are sufficient to produce the given output.
+[/THOUGHT]

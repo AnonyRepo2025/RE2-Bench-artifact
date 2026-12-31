@@ -1,0 +1,149 @@
+[THOUGHT]
+Let's trace through `prepare_url` with `url="http://127.0.0.1:10000//v:h"` and `params={}`.
+
+1. Line 56: `isinstance(url, bytes)` → url is str, so False → N. Else branch taken → Y.
+2. Line 61: `':' in url and (not url.lower().startswith('http'))` → ':' in url is True, but startswith('http') is True so `not ...` is False → overall False → N.
+3. `parse_url` succeeds: scheme='http', auth=None, host='127.0.0.1', port=10000, path='//v:h', query=None, fragment=None.
+4. Line 68: `not scheme` → False → N.
+5. Line 70: `not host` → False → N.
+6. Line 72: `not unicode_is_ascii(host)` → host='127.0.0.1' is all ASCII → unicode_is_ascii True → not True = False → N.
+7. Line 77: `elif host.startswith(('*', '.'))` → host starts with '1' → False → N.
+8. Line 80: `if netloc:` where netloc = auth or '' = '' → False → N.
+9. Line 83: `if port:` → port=10000 → True → Y.
+10. Line 85: `if not path:` → path='//v:h' → not path = False → N.
+11. Line 87: `isinstance(params, (str, bytes))` → params is dict → False → N.
+12. `_encode_params(params)` returns empty for {} → enc_params falsy.
+13. Line 90: `if enc_params:` → False → N.
+14. Line 91: not reached (inside if enc_params) — but the branch marker exists; since enc_params is falsy, this branch point is never encountered during execution. Hmm — but the instructions say "For each time that branch point is encountered during execution." If not encountered, we don't append. But the expected output typically lists outcomes for each branch in order encountered. Line 91's `if query:` is inside the `if enc_params:` block, which is not taken, so never reached → do not append anything for line 91.
+
+Wait, but the output format requires [BRANCH]taken=[...][/BRANCH] for each marker. If a branch is not reached, the list wouldn't include an entry for it... but then the count of Y/N in the list wouldn't match the number of markers. Typically in these tasks, every marker gets an entry even if not reached — but that contradicts "encountered during execution". Let me reconsider: these benchmark tasks usually assume all branches in the listed line are reached unless skipped by an earlier return/raise. Here line 91 is guarded by line 90. Since 90 is N, 91 is not reached. But the standard in these datasets is to still assign a value (often 'N' by convention) for unreached branches? Actually no — looking at the example, all branches were reached. The safest interpretation: only append for branches actually encountered.
+
+But the format needs a list per marker. Hmm, the instruction says replace ?? with a list for each branch point. If a branch point isn't encountered, the list would be empty for that marker? That seems odd.
+
+Let me reconsider — typical format in these tasks: each `??` is replaced with the full list of outcomes for that particular branch point across all executions. If it's not encountered, the list is empty `[]`. But some tasks expect a single 'Y' or 'N' per marker occurrence. Looking at the example: `taken=[N]` and `taken=[Y]` — each marker has a list with one element (encountered once). So for line 91, if never encountered, `taken=[]`.
+
+Actually wait — re-reading: "Replace ?? with a list (e.g., ['Y', 'N', ...])". And "For each time that branch point is encountered during execution: Append 'Y'..." So yes, empty list if never reached.
+
+Hmm, but let me reconsider whether line 91 is truly unreachable. enc_params = self._encode_params({}) — for empty dict, returns None or empty string → falsy. So line 90 is N, line 91 inside is not reached. I'll put `[]` for line 91.
+
+Actually, let me reconsider the convention more carefully. In many of these benchmark tasks, unreached branches still get values. But to be faithful to the instructions, I'll use `[]` for line 91.
+
+Hmm, but actually if the benchmark expects a specific format, `[]` might be flagged. Let me think about what's most standard. The instructions explicitly say "For each time that branch point is encountered during execution" — so if not encountered, empty list is correct per instructions. I'll go with `[]`.
+
+Wait, let me reconsider — actually I realize I should double check: is line 91 truly skipped? Yes, line 90 `if enc_params:` is False, so lines 91-94 are skipped. Line 91 is not executed. So `taken=[]`.
+
+Let me finalize all answers:
+
+Line 56: N
+Line 58: Y
+Line 61: N
+Line 68: N
+Line 70: N
+Line 72: N
+Line 77: N
+Line 80: N
+Line 83: Y
+Line 85: N
+Line 87: N
+Line 90: N
+Line 91: [] (not reached)
+
+Let me write out the annotated code.[ANSWER]
+1 from urllib3.exceptions import (
+2     DecodeError,
+3     LocationParseError,
+4     ProtocolError,
+5     ReadTimeoutError,
+6     SSLError,
+7 )
+8 from urllib3.util import parse_url
+9 from ._internal_utils import to_native_string, unicode_is_ascii
+10 from .compat import urlencode, urlsplit, urlunparse
+11 from .exceptions import (
+12     ChunkedEncodingError,
+13     ConnectionError,
+14     ContentDecodingError,
+15     HTTPError,
+16     InvalidJSONError,
+17     InvalidURL,
+18 )
+19 from .exceptions import MissingSchema
+20 from .hooks import default_hooks
+21 from .utils import (
+22     check_header_validity,
+23     get_auth_from_url,
+24     guess_filename,
+25     guess_json_utf,
+26     iter_slices,
+27     parse_header_links,
+28     requote_uri,
+29     stream_decode_response_unicode,
+30     super_len,
+31     to_key_val_list,
+32 )
+33 import idna
+34 
+35 class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):
+36 
+37     def __init__(self):
+38         self.method = None
+39         self.url = None
+40         self.headers = None
+41         self._cookies = None
+42         self.body = None
+43         self.hooks = default_hooks()
+44         self._body_position = None
+45 
+46     @staticmethod
+47     def _get_idna_encoded_host(host):
+48         import idna
+49         try:
+50             host = idna.encode(host, uts46=True).decode('utf-8')
+51         except idna.IDNAError:
+52             raise UnicodeError
+53         return host
+54 
+55     def prepare_url(self, url, params):
+56         if isinstance(url, bytes): ## [BRANCH]taken=[N][/BRANCH]
+57             url = url.decode('utf8')
+58         else: ## [BRANCH]taken=[Y][/BRANCH]
+59             url = str(url)
+60         url = url.lstrip()
+61         if ':' in url and (not url.lower().startswith('http')): ## [BRANCH]taken=[N][/BRANCH]
+62             self.url = url
+63             return
+64         try:
+65             scheme, auth, host, port, path, query, fragment = parse_url(url)
+66         except LocationParseError as e:
+67             raise InvalidURL(*e.args)
+68         if not scheme: ## [BRANCH]taken=[N][/BRANCH]
+69             raise MissingSchema(f'Invalid URL {url!r}: No scheme supplied. Perhaps you meant https://{url}?')
+70         if not host: ## [BRANCH]taken=[N][/BRANCH]
+71             raise InvalidURL(f'Invalid URL {url!r}: No host supplied')
+72         if not unicode_is_ascii(host): ## [BRANCH]taken=[N][/BRANCH]
+73             try:
+74                 host = self._get_idna_encoded_host(host)
+75             except UnicodeError:
+76                 raise InvalidURL('URL has an invalid label.')
+77         elif host.startswith(('*', '.')): ## [BRANCH]taken=[N][/BRANCH]
+78             raise InvalidURL('URL has an invalid label.')
+79         netloc = auth or ''
+80         if netloc: ## [BRANCH]taken=[N][/BRANCH]
+81             netloc += '@'
+82         netloc += host
+83         if port: ## [BRANCH]taken=[Y][/BRANCH]
+84             netloc += f':{port}'
+85         if not path: ## [BRANCH]taken=[N][/BRANCH]
+86             path = '/'
+87         if isinstance(params, (str, bytes)): ## [BRANCH]taken=[N][/BRANCH]
+88             params = to_native_string(params)
+89         enc_params = self._encode_params(params)
+90         if enc_params: ## [BRANCH]taken=[N][/BRANCH]
+91             if query: ## [BRANCH]taken=[][/BRANCH]
+92                 query = f'{query}&{enc_params}'
+93             else:
+94                 query = enc_params
+95         url = requote_uri(urlunparse([scheme, netloc, path, None, query, fragment]))
+96         self.url = url
+97 
+[/ANSWER]

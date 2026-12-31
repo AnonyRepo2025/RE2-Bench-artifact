@@ -1,0 +1,75 @@
+We know from the output that `morsel_to_cookie` returned `None`. Let's trace what could lead to `None`:
+
+The given function `morsel_to_cookie` does not normally return `None` explicitly — it passes data to `create_cookie` which returns a `cookielib.Cookie`. But here the output is `null`, meaning maybe `morsel_to_cookie` raises or the `create_cookie` is mocked to return `None` in this environment.
+
+Since this is a *simulation*, the likely cause is that `create_cookie` is monkeypatched to return `None` and we ignore exceptions, OR the input causes `morsel_to_cookie` to return early?  
+
+Looking at the code logic:  
+- If `max-age` is a non-empty string that cannot be converted to int → TypeError → that would produce exception, not return None.  
+- If `expires` is falsy and `max-age` falsy, then `expires=None`, and passes into `create_cookie`, which in this environment returns `None`. That’s possible.
+
+So output null means the morsel had empty `max-age` and `expires`.
+
+Each dictionary key must still be present (since code does `morsel['max-age']`, `morsel['expires']`, etc.), but might be empty or None.  
+
+`morsel` is usually a `Morsel` object from `http.cookies`, which behaves like a dict with defaults. Missing keys return empty string or None depending on the key. But here our structure requires explicit values.
+
+Since this is a *simulation*, we need plausible input aligning with output.  
+Value possibilities:
+
+- max-age: `""` or `None` or maybe `0` but note: if it's `0`, then `if morsel['max-age']:` is False (since `0` is falsy), so it moves to `elif morsel['expires']:` part. So we can choose empty `""` to avoid triggering.
+
+- expires: `""` or `None` (falsy)
+
+- version: `morsel['version'] or 0` → if version is empty string, result will be 0. That matches.
+
+- comment: if empty string then `comment_url=bool(morsel['comment'])` → False. Fine.
+
+- httponly: possibly `False` or empty string? Creates `rest={'HttpOnly':False}` or `{'HttpOnly': None}` if missing? But our structure requires a value — probably empty string or None type here.
+
+- samesite: not used in the function at all! Not even referenced in create_cookie call — but structure includes it. So maybe just None.
+
+- domain: empty string → domain_specified False.
+
+- path: could be `/` default in real Morsel, but here we can pick `/` or `""`.
+
+- secure: could be empty string (→ bool False) or False.
+
+We need not break anything in create_cookie args — so all fields to be something not causing TypeError. Since create_cookie seemed to return None (mocked), no matter.
+
+No JSON booleans for max-age usually, just keep as string or None. But in JSON we must pick a type. I'll pick:
+- max-age: "" (empty string)
+- expires: ""  
+- path: "/" (common default)
+- comment: "" (empty)
+- domain: "" (empty)
+- version: "" (empty) or maybe None — because editing: `morsel['version'] or 0` works for None → 0.
+- secure: "" (empty string)
+- httponly: "" (empty string) → but create_cookie rest={'HttpOnly': ''} looks weird — though this passes to cookielib.Cookie maybe okay if mocked.
+- samesite: null (never used here)
+
+This will cause `expires` to be None since both falsy skip setting.  
+
+Now produce final JSON.
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "morsel": {
+            "expires": "",
+            "path": "/",
+            "comment": "",
+            "domain": "",
+            "max-age": "",
+            "secure": "",
+            "httponly": "",
+            "version": "",
+            "samesite": null
+        }
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

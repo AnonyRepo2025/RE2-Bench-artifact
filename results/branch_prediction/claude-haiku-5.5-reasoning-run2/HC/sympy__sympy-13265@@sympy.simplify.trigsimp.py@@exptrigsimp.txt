@@ -1,0 +1,92 @@
+[THOUGHT]
+**Setup.** The input `(1 + exp(2))/(y*(-1 + exp(2)))` is a Mul of `Add(1, exp(2))`, `Pow(y, -1)` and `Pow(Add(-1, exp(2)), -1)`. I'm assuming the older `bottom_up`, which applies F only to nodes with args (not atoms).
+
+**Line 45 (`exp_trig`).** There are 7 non-atom nodes: two `exp(2)`, `Add(1,exp2)`, `Pow(y,-1)`, `Pow(Add,-1)`, `Add(-1,exp2)` and the top Mul. None contain trig functions, so every call is N: 7 × N.
+
+**Line 52 (`f`, non-Mul nodes).** The same 6 non-Mul nodes return early (Y), and the top Mul proceeds (N). Order is children first, so the sequence is Y×6 then N.
+
+**Loop over `rvd`.** `as_powers_dict` gives keys in the order `y`, `Add(-1,exp2)`, `Add(1,exp2)`.
+- Line 69: `y` is not an Add (N); both two-argument Adds are taken (Y, Y).
+- **Add(-1, exp2):** c = -1, so `signlog(-exp(2))`.
+  - Line 58 is N and line 60 is N, then line 62 is Y (sign == 1), which recurses to `signlog(exp(2), sign=-1)`.
+  - In that call, line 58 is N and line 60 is Y, returning x = 2.
+  - Line 72: N (x = 2). Line 76: `0 == 1` is False (N).
+  - Line 83: `newd[1+exp2]` is 0, not 1, so N. The else branch runs and sets `newd[1-exp2] = -1`.
+- **Add(1, exp2):** c = 1, `signlog(exp(2))` gives sign = 1, x = 2.
+  - Line 58 is N, line 60 is Y.
+  - Line 72: N. Line 76: N (ee = 0 ≠ -1).
+  - Line 83: `newd[1-exp2] == -1 == -m`, so Y. Line 85 (sign == 1) is Y.
+  - Line 79 is never reached.
+
+**Tail of the function.** The result is about `1/(y*tanh(1))`. It contains a hyperbolic function, so line 96 is Y. The round trip through `hyper_as_trig` and `TR2i` leaves no trigonometric function, so line 99 is N. The result has no `I`, so line 102 is Y.
+
+[/THOUGHT]
+
+[ANSWER]
+45   def exptrigsimp(expr):
+46       from sympy.simplify.fu import hyper_as_trig, TR2i
+47       from sympy.simplify.simplify import bottom_up
+48  
+49       def exp_trig(e):
+50           choices = [e]
+51           if e.has(*_trigs): ## [BRANCH]taken=[N,N,N,N,N,N,N][/BRANCH]
+52               choices.append(e.rewrite(exp))
+53           choices.append(e.rewrite(cos))
+54           return min(*choices, key=count_ops)
+55       newexpr = bottom_up(expr, exp_trig)
+56  
+57       def f(rv):
+58           if not rv.is_Mul: ## [BRANCH]taken=[Y,Y,Y,Y,Y,Y,N][/BRANCH]
+59               return rv
+60           rvd = rv.as_powers_dict()
+61           newd = rvd.copy()
+62   
+63           def signlog(expr, sign=1):
+64               if expr is S.Exp1: ## [BRANCH]taken=[N,N,N][/BRANCH]
+65                   return sign, 1
+66               elif isinstance(expr, exp): ## [BRANCH]taken=[N,Y,Y][/BRANCH]
+67                   return sign, expr.args[0]
+68               elif sign == 1: ## [BRANCH]taken=[Y][/BRANCH]
+69                   return signlog(-expr, sign=-1)
+70               else:
+71                   return None, None
+72   
+73           ee = rvd[S.Exp1]
+74           for k in rvd:
+75               if k.is_Add and len(k.args) == 2: ## [BRANCH]taken=[N,Y,Y][/BRANCH]
+76                   c = k.args[0]
+77                   sign, x = signlog(k.args[1]/c)
+78                   if not x: ## [BRANCH]taken=[N,N][/BRANCH]
+79                       continue
+80                   m = rvd[k]
+81                   newd[k] -= m
+82                   if ee == -x*m/2: ## [BRANCH]taken=[N,N][/BRANCH]
+83                       newd[S.Exp1] -= ee
+84                       ee = 0
+85                       if sign == 1: ## [BRANCH]taken=[][/BRANCH]
+86                           newd[2*c*cosh(x/2)] += m
+87                       else:
+88                           newd[-2*c*sinh(x/2)] += m
+89                   elif newd[1 - sign*S.Exp1**x] == -m: ## [BRANCH]taken=[N,Y][/BRANCH]
+90                       del newd[1 - sign*S.Exp1**x]
+91                       if sign == 1: ## [BRANCH]taken=[Y][/BRANCH]
+92                           newd[-c/tanh(x/2)] += m
+93                       else:
+94                           newd[-c*tanh(x/2)] += m
+95                   else:
+96                       newd[1 + sign*S.Exp1**x] += m
+97                       newd[c] += m
+98   
+99           return Mul(*[k**newd[k] for k in newd])
+100      newexpr = bottom_up(newexpr, f)
+101  
+102      if newexpr.has(HyperbolicFunction): ## [BRANCH]taken=[Y][/BRANCH]
+103          e, f = hyper_as_trig(newexpr)
+104          newexpr = f(TR2i(e))
+105      if newexpr.has(TrigonometricFunction): ## [BRANCH]taken=[N][/BRANCH]
+106          newexpr = TR2i(newexpr)
+107  
+108      if not (newexpr.has(I) and not expr.has(I)): ## [BRANCH]taken=[Y][/BRANCH]
+109          expr = newexpr
+110      return expr
+[/ANSWER]

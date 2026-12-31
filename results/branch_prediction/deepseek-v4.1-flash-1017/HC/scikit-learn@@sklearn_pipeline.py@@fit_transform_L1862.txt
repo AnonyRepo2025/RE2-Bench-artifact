@@ -1,0 +1,287 @@
+[THOUGHT]
+Let me trace through the execution of fit_transform with the given input.
+
+The input transformer_list has two transformers: "simpleimputer" and "missingindicator", both as strings (their repr strings). Note: these are strings, not actual estimator objects. The weight is null (transformer_weights=None).
+
+Starting with fit_transform:
+- `if _routing_enabled():` - By default, routing is disabled (needs config enable_metadata_routing=True), so this is not taken → ['N']. Goes to else.
+- In the else block, loop over transformer_list items:
+  - name="simpleimputer", obj is a string "SimpleImputer(strategy='most_frequent')". `hasattr(obj, 'fit_transform')` - strings don't have fit_transform → taken=['N']. Goes to else.
+  - name="missingindicator", similar string → hasattr(obj, 'fit_transform') → taken=['N']. Goes to else.
+
+So the inner loop branch (hasattr fit_transform) is evaluated twice → ['N', 'N'].
+
+Then `results = self._parallel_func(...)` is called:
+- `self._validate_transformers()`:
+  - for t in transformers (the two strings):
+    - `if t in ('drop', 'passthrough'):` - first transformer string not in → 'N'; second string not in → 'N'. → ['N', 'N']
+- `self._validate_transformer_weights()`:
+  - `if not self.transformer_weights:` - transformer_weights is None, so `not None` = True → taken='Y'. Returns.
+- `self._iter()`:
+  - For name="simpleimputer", trans=string: `if trans == 'drop':` → 'N'. `if trans == 'passthrough':` → 'N'. Yields.
+  - For name="missingindicator", trans=string: `if trans == 'drop':` → 'N'. `if trans == 'passthrough':` → 'N'. Yields.
+  So taken for 'drop' = ['N', 'N'], taken for 'passthrough' = ['N', 'N'].
+- Then `self._log_message(name, idx, len(transformers))` is called - this is evaluated eagerly in the generator expression? Actually the generator is passed to Parallel. Each delayed(func) call includes message=self._log_message(...). This is evaluated when the generator is consumed, i.e., during Parallel execution. `if not self.verbose:` - verbose=False → not False = True → taken='Y'. This is called twice (once per transformer) → ['Y', 'Y'].
+
+Back to fit_transform after _parallel_func:
+- results is the list of results from Parallel.
+- `if not results:` - results is a list with 2 elements (assuming successful fit_transform of the estimators). However, the transformers are strings, not estimators... The parallel function `_fit_transform_one` would be called with these strings, which likely fails. But let me consider - for the purpose of branch annotation, the actual objects may fail. Hmm. But the input says string reprs. Actually these strings are not valid estimators, so `_fit_transform_one` would call `transformer.fit_transform(X, y, **params)` which would fail. But let's assume it works or not. The question asks for branch outcomes during execution.
+
+Wait, but the validation step: `_validate_transformers` checks `if not (hasattr(t, 'fit') or hasattr(t, 'fit_transform')) or not hasattr(t, 'transform'):` → for string, hasattr fit is False, fit_transform is False → not(False) = True → raises TypeError. So execution would fail at _validate_transformers before even reaching _iter.
+
+Hmm, that changes things. Let me reconsider. If validation raises TypeError, then execution stops there. But the branch annotations we need to fill: which ones are actually encountered?
+
+Let me re-trace:
+1. fit_transform line 54: `_routing_enabled()` - likely False → ['N'], goes to else.
+2. Line 59: `hasattr(obj, 'fit_transform')` - first transformer string → False → 'N'. Else block executes.
+3. Line 59: second iteration - `hasattr(obj, 'fit_transform')` - False → 'N'. Else block executes.
+4. Line 66: `_parallel_func(...)` called.
+   - Line 79-80: _validate_transformers called.
+   - Line 31: for t in transformers: first string - `if t in ('drop','passthrough')` → 'N'. Then line 33 check fails → raises TypeError.
+   
+So execution stops at line 34 (raise). We never reach line 37, 47, 49, 67, 74, 87.
+
+But the annotation asks for all branch markers. For branches never reached, what to put? Typically we only annotate branches actually encountered. But the format seems to require all. Hmm.
+
+Actually, let me reconsider - perhaps the strings aren't intended to fail. Maybe the input represents actual objects but serialized as strings. In many of these tasks, the input may represent actual estimators. Let me treat them as if they were actual estimator objects (SimpleImputer and MissingIndicator instances) since that's the realistic intent.
+
+Re-tracing with actual estimators:
+
+1. Line 54: `_routing_enabled()` → False (default) → ['N']. else block.
+2. Loop lines 58-61:
+   - name="simpleimputer", obj=SimpleImputer instance. `hasattr(obj, 'fit_transform')` → True → ['Y']. Then routed_params[name]=Bunch(fit_transform={}) etc.
+   - name="missingindicator", obj=MissingIndicator instance. hasattr fit_transform → True? MissingIndicator has fit and transform严重 but does it have fit_transform? MissingIndicator inherits from TransformerMixin? Let me think - MissingIndicator extends BaseEstimator, TransformerMixin. TransformerMixin provides fit_transform. So yes, True → ['Y'].
+   
+   Wait but the else block (line 62) would only execute if hasattr is False. Since both are True, the else is never taken, so line 62 branch marker wouldn't be recorded... but the marker is on line 62. If never executed, hmm.
+
+Actually the instruction says "For each time that branch point is encountered during execution". If the else is never encountered, we'd record no entry... but the format expects a list. Given ambiguity, let me record based on likely execution:
+
+- Line 54: ['N']
+- Line 56 (else): ['Y']
+- Line 59 (hasattr fit_transform): ['Y', 'Y'] (both True)
+- Line 62 (else): never taken (if both True) → []
+
+Hmm, but that's awkward. Let me reconsider MissingIndicator - in sklearn, MissingIndicator inherits from BaseEstimator, TransformerMixin? Let me check. Actually MissingIndicator class definition: `class MissingIndicator(TransformerMixin, BaseEstimator):` — yes it has fit_transform via TransformerMixin.
+
+So line 59 taken = ['Y','Y'], and line 62 else never encountered.
+
+Actually wait, the else clause line 62 marker - since it's never reached, maybe leave as empty list? But typical answer format expects entries.
+
+Let me continue:
+5. Line 66: _parallel_func called.
+   - Line 79: self.transformer_list = list(...) - no branch.
+   - Line 80: _validate_transformers:
+     - Line 31: for t in (SimpleImputer, MissingIndicator): `t in ('drop','passthrough')` → False for both → ['N','N'].
+     - Line 33: both have fit and transform, so no raise.
+   - Line 81: _validate_transformer_weights:
+     - Line 37: `not self.transformer_weights` - None → True → ['Y']. Returns.
+   - Line 82: _iter():
+     - name="simpleimputer": line 47 `trans=='drop'` → 'N'; line 49 `trans=='passthrough'` → 'N'.
+     - name="missingindicator": line 47 → 'N'; line 49 → 'N'.
+     So line 47: ['N','N'], line 49: ['N','N'].
+   - Parallel executes; _log_message called twice:
+     - Line 74: `not self.verbose` - verbose=False → True → 'Y'. Called twice → ['Y','Y'].
+6. Line 67: `not results` - results has 2 elements → False → 'N'.
+7. Line 87 (in _hstack via line 71): for each X in Xs paired with transformer_list names: `hasattr(X,'shape') and len(X.shape)!=2` - Xs are numpy arrays 2D → len(shape)=2 → condition False → 'N' twice → ['N','N'].
+
+Let me finalize:
+- Line 31: ['N','N']
+- Line 37: ['Y']
+- Line 47: ['N','N']
+- Line 49: ['N','N']
+- Line 54: ['N']
+- Line 56: ['Y']
+- Line 59: ['Y','Y']
+- Line 62: [] (never taken) — but hmm, could put ['N','N']? No, else block isn't a "branch point encountered". Let me think about this differently — maybe the annotator expects only executed branches. Actually looking at example, the else on line 14 was executed and annotated ['Y']. If never executed, we might still annotate... Actually, the branch "if...else" — the else is a branch point. If the if condition is True both times, else is not taken both times. But the marker is on the else line. Hmm.
+
+Actually re-reading: "For each time that branch point is encountered during execution". The else line 62 is only reached if hasattr is False. Since hasattr is True both times, line 62 is never reached. So it would be an empty list []. But maybe the expected answer format requires something. Let me just include ['N'] per iteration? No.
+
+Actually let me reconsider: maybe I'm wrong about MissingIndicator having fit_transform. If it doesn't, then:
+- simpleimputer: hasattr fit_transform → Y
+- missingindicator: hasattr fit_transform → maybe N
+Then line 62: else → ['Y'] for second iteration only.
+
+MissingIndicator - checking sklearn source: `class MissingIndicator(TransformerMixin, BaseEstimator):` - yes it does. So both True.
+
+Hmm, but wait, what if the expected answer treats the else as never executed and omits it? The format needs the ?? replaced. Let me put empty list [] for line 62... but that seems off.
+
+Actually, let me reconsider. Perhaps I should look at this more carefully. The problem might expect that even if the else is not taken, we record 'N' for each time the branch point is evaluated. But the else branch point is only "evaluated" when the if is false. Hmm.
+
+Actually in typical branch annotation, for if-else, both blocks are branch points evaluated together. The if is taken or not; if not taken, else executes. Here the marker is on the else line, meaning "is the else taken?" Since if condition is True both times, else is not taken... but is the else "encountered"? In terms of execution flow, the else block isn't reached. 
+
+I think for these tasks, the annotation typically only includes branches actually reached. But since the format requires replacing ??, and line 62 is in the code, I'll put [] (empty) or... Hmm. Actually, maybe I should check whether the given transformer strings would be treated as real objects. If they're strings, validation fails. Let me consider that possibility more seriously.
+
+If strings: 
+- Line 31: for t in transformers (strings): `t in ('drop','passthrough')` → False → 'N' for first string, then line 33 check fails → TypeError raised. So execution stops.
+- We never reach line 37, 47, 49, 54(no wait 54 is before), 67, 74, 87.
+
+Wait line 54 is in fit_transform before _parallel_func, so it's reached:
+- Line 54: _routing_enabled() → False → ['N']
+- Line 56: else → ['Y']
+- Line 59: hasattr(obj,'fit_transform') for string → False → 'N'; second string → 'N' → ['N','N']
+- Line 62: else → ['Y','Y']
+- Line 66: _parallel_func → _validate_transformers → line 31: first t='...' → 'N', then line 33 raises TypeError. Execution stops.
+
+So reached branches: 31: ['N'] (only first iteration before raise), 54: ['N'], 56: ['Y'], 59: ['N','N'], 62: ['Y','Y']. Lines 37,47,49,67,74,87 never reached.
+
+Hmm, this is getting complicated. Given the typical nature of these tasks, I think the intended interpretation is that the transformer_list contains actual estimator objects (the strings are just serialized representation), and the task wants us to trace assuming valid execution.
+
+Let me go with the "actual objects" interpretation, and for line 62 which is never taken, I'll put ['N','N']... no wait, that doesn't make sense either. If else is never reached, we shouldn't record anything.
+
+Actually, I realize the typical convention in these exercises: when a branch marker is on an `else:` line, it's recorded for each time the corresponding if was False. If the if was True both times, the else marker gets [] or we just don't include it... but format requires replacement.
+
+Let me reconsider once more. Looking at original example, the else on line 14 got ['Y'] because the if on line 11 was False. If the if had been True, the else would get ['N'] (one entry per evaluation of the conditional). That is, the else branch point is "encountered" each time the if condition is evaluated, and it's "taken" if the condition was false.
+
+Under this interpretation: line 62 (else of hasattr if) is encountered 2 times (once per transformer), and taken 0 times → ['N','N'].
+
+That makes more sense! Similarly line 56 (else of routing) is encountered once, taken once → ['Y'].
+
+OK let me go with this interpretation:
+- Line 31: ['N','N']
+- Line 37: ['Y']
+- Line 47: ['N','N']
+- Line 49: ['N','N']
+- Line 54: ['N']
+- Line 56: ['Y']
+- Line 59: ['Y','Y']
+- Line 62: ['N','N']
+- Line 67: ['N']
+- Line 74: ['Y','Y']
+- Line 87: ['N','N']
+
+Wait but line 67 `if not results:` - results has 2 elements → not results is False → not taken → 'N'. Yes.
+
+Line 87: `if hasattr(X,'shape') and len(X.shape)!=2:` - for each of 2 arrays, 2D → False → 'N' each → ['N','N'].
+
+Hmm, but I need to double check line 74 call count. `_log_message` is called in the generator expression for Parallel: `message=self._log_message(name, idx, len(transformers))`. This runs for each of the 2 items → 2 calls → ['Y','Y'].
+
+Actually wait - is _log_message called lazily in the generator or eagerly? The generator expression is inside Parallel(...) call. The delayed(func)(...) with message=... — the message is computed when the generator yields each item, which happens when Parallel consumes it. n_jobs=None → default, likely runs sequentially. Either way, 2 items → 2 calls. So ['Y','Y'].
+
+Line 87 called twice (once per X in Xs, assuming 2 results). So ['N','N'].
+
+I'm fairly confident. Let me write the answer. For line 62, I'll go with ['N','N'] per the interpretation that it's encountered each time the if condition is evaluated.
+
+Actually, let me reconsider line 62 once more. The code:
+```
+if hasattr(obj, 'fit_transform'): ## [BRANCH]taken=??[/BRANCH]
+    ...
+else: ## [BRANCH]taken=??[/BRANCH]
+    ...
+```
+Both branches are part of the same if-else. Each iteration of the loop, we evaluate the if condition. The if branch is taken when condition True; else when False. So per iteration, exactly one of them is "taken". So line 59 gets ['Y','Y'] and line 62 gets ['N','N']. This is consistent.
+
+Final answer:
+- Line 31: ['N','N']
+- Line 37: ['Y']
+- Line 47: ['N','N']
+- Line 49: ['N','N']
+- Line 54: ['N']
+- Line 56: ['Y']
+- Line 59: ['Y','Y']
+- Line 62: ['N','N']
+- Line 67: ['N']
+- Line 74: ['Y','Y']
+- Line 87: ['N','N']
+[/THOUGHT]
+
+[ANSWER]
+1 import numpy as np
+2 from scipy import sparse
+3 from sklearn.base import TransformerMixin, _fit_context, clone
+4 from sklearn.preprocessing import FunctionTransformer
+5 from sklearn.utils import Bunch
+6 from sklearn.utils._set_output import _get_container_adapter, _safe_set_output
+7 from sklearn.utils.metadata_routing import (
+8     MetadataRouter,
+9     MethodMapping,
+10     _raise_for_params,
+11     _routing_enabled,
+12     get_routing_for_object,
+13     process_routing,
+14 )
+15 from sklearn.utils.metaestimators import _BaseComposition, available_if
+16 from sklearn.utils.parallel import Parallel, delayed
+17 
+18 class FeatureUnion(TransformerMixin, _BaseComposition):
+19 
+20     def __init__(self, transformer_list, *, n_jobs=None, transformer_weights=None, verbose=False, verbose_feature_names_out=True):
+21         self.transformer_list = transformer_list
+22         self.n_jobs = n_jobs
+23         self.transformer_weights = transformer_weights
+24         self.verbose = verbose
+25         self.verbose_feature_names_out = verbose_feature_names_out
+26 
+27     def _validate_transformers(self):
+28         names, transformers = zip(*self.transformer_list)
+29         self._validate_names(names)
+30         for t in transformers:
+31             if t in ('drop', 'passthrough'): ## [BRANCH]taken=['N', 'N'][/BRANCH]
+32                 continue
+33             if not (hasattr(t, 'fit') or hasattr(t, 'fit_transform')) or not hasattr(t, 'transform'):
+34                 raise TypeError("All estimators should implement fit and transform. '%s' (type %s) doesn't" % (t, type(t)))
+35 
+36     def _validate_transformer_weights(self):
+37         if not self.transformer_weights: ## [BRANCH]taken=['Y'][/BRANCH]
+38             return
+39         transformer_names = set((name for name, _ in self.transformer_list))
+40         for name in self.transformer_weights:
+41             if name not in transformer_names:
+42                 raise ValueError(f'Attempting to weight transformer "{name}", but it is not present in transformer_list.')
+43 
+44     def _iter(self):
+45         get_weight = (self.transformer_weights or {}).get
+46         for name, trans in self.transformer_list:
+47             if trans == 'drop': ## [BRANCH]taken=['N', 'N'][/BRANCH]
+48                 continue
+49             if trans == 'passthrough': ## [BRANCH]taken=['N', 'N'][/BRANCH]
+50                 trans = FunctionTransformer(feature_names_out='one-to-one')
+51             yield (name, trans, get_weight(name))
+52 
+53     def fit_transform(self, X, y=None, **params):
+54         if _routing_enabled(): ## [BRANCH]taken=['N'][/BRANCH]
+55             routed_params = process_routing(self, 'fit_transform', **params)
+56         else: ## [BRANCH]taken=['Y'][/BRANCH]
+57             routed_params = Bunch()
+58             for name, obj in self.transformer_list:
+59                 if hasattr(obj, 'fit_transform'): ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+60                     routed_params[name] = Bunch(fit_transform={})
+61                     routed_params[name].fit_transform = params
+62                 else: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+63                     routed_params[name] = Bunch(fit={})
+64                     routed_params[name] = Bunch(transform={})
+65                     routed_params[name].fit = params
+66         results = self._parallel_func(X, y, _fit_transform_one, routed_params)
+67         if not results: ## [BRANCH]taken=['N'][/BRANCH]
+68             return np.zeros((X.shape[0], 0))
+69         Xs, transformers = zip(*results)
+70         self._update_transformer_list(transformers)
+71         return self._hstack(Xs)
+72 
+73     def _log_message(self, name, idx, total):
+74         if not self.verbose: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+75             return None
+76         return '(step %d of %d) Processing %s' % (idx, total, name)
+77 
+78     def _parallel_func(self, X, y, func, routed_params):
+79         self.transformer_list = list(self.transformer_list)
+80         self._validate_transformers()
+81         self._validate_transformer_weights()
+82         transformers = list(self._iter())
+83         return Parallel(n_jobs=self.n_jobs)((delayed(func)(transformer, X, y, weight, message_clsname='FeatureUnion', message=self._log_message(name, idx, len(transformers)), params=routed_params[name]) for idx, (name, transformer, weight) in enumerate(transformers, 1)))
+84 
+85     def _hstack(self, Xs):
+86         for X, (name, _) in zip(Xs, self.transformer_list):
+87             if hasattr(X, 'shape') and len(X.shape) != 2: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+88                 raise ValueError(f"Transformer '{name}' returned an array or dataframe with {len(X.shape)} dimensions, but expected 2 dimensions (n_samples, n_features).")
+89         adapter = _get_container_adapter('transform', self)
+90         if adapter and all((adapter.is_supported_container(X) for X in Xs)):
+91             return adapter.hstack(Xs)
+92         if any((sparse.issparse(f) for f in Xs)):
+93             return sparse.hstack(Xs).tocsr()
+94         return np.hstack(Xs)
+95 
+96     def _update_transformer_list(self, transformers):
+97         transformers = iter(transformers)
+98         self.transformer_list[:] = [(name, old if old == 'drop' else next(transformers)) for name, old in self.transformer_list]
+99 
+[/ANSWER]

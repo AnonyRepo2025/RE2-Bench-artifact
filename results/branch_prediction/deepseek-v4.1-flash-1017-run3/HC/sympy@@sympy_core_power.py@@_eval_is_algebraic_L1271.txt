@@ -1,0 +1,125 @@
+[THOUGHT]
+The input is `cos(phi)**2`, which is a Pow with base `cos(phi)` and exp `2`. We trace `_eval_is_algebraic`:
+
+1. Line 30: `self.base.is_zero or _is_one(self.base)`. Base is `cos(phi)`, not zero (unknown, likely False since zero check fails), and `_is_one(cos(phi))` computes `(cos(phi) - 1).is_zero`, which is False. So the whole condition is False → N.
+
+2. Line 32: `self.base is S.Exp1` — base is cos(phi), not E → N.
+
+3. Line 44: `self.exp.is_rational` — exp is 2, rational → Y.
+
+4. Line 45: `self.base.is_algebraic is False`. cos(phi) is not algebraic (it's transcendental for generic phi), so `is_algebraic` is False → Y. Returns `self.exp.is_zero` = False. So method returns False.
+
+Wait, that means line 45 is taken and returns False. Let's double-check: base = cos(phi). Is cos(phi) algebraic? No, generically cos(phi) is transcendental when phi is a symbol, so `is_algebraic` is False. So condition `self.base.is_algebraic is False` → True → Y, returns `self.exp.is_zero` = False.
+
+So line 45 taken Y, but then returns immediately. Line 47 not reached. Line 52 not reached.
+
+So branches reached: line 30 (N), line 32 (N), line 44 (Y), line 45 (Y). Then return. Lines 47, 52, 55 not reached.
+
+Actually wait—since line 45 returns inside, we don't fall through to 47 or 52. Let's confirm: line 45→46 returns `self.exp.is_zero` which is False. So yes, returns False at line 46. So subsequent branches unreached.
+
+Now count branch evaluations for each marker in order of appearance:
+- Line 30: evaluated once → N
+- Line 32: evaluated once → N
+- Line 38: not reached (since 32's if body not entered because condition False)
+- Line 40: not reached
+- Line 42: the else of line 32's if? Actually line 42 is `else:` of `if s.func == self.func:` at line 34. But line 32's if condition was False, so we skip lines 33-43 entirely. So line 42 not reached.
+- Line 44: evaluated once → Y (elif after line 32's if-elif chain? Actually line 44 is `elif self.exp.is_rational:` following line 32's if, so since line 32's if was False, we check elif at line 44 → True → Y)
+- Line 45: evaluated once → Y
+- Line 47: not reached (returned inside 45's if block)
+- Line 52: not reached
+- Line 55: not reached (elif of line 44, which was taken)
+
+Wait, line 55 is an elif of line 44, and line 44 was taken (True), so line 55 not evaluated.
+
+So sequence: [N, N, Y, Y] for the four branches that appear in order of lines 30,32,38,40,42,44,45,47,52,55—but only reached ones get entries. The format wants a list for each branch point encountered. Each branch point gets a list of outcomes across all encounters. Here each reached branch point is encountered exactly once.
+
+Branches in order of line appearance:
+- Line 30: [N]
+- Line 32: [N]
+- Line 38: [] (never reached)
+- Line 40: [] (never reached)
+- Line 42: [] (never reached)
+- Line 44: [Y]
+- Line 45: [Y]
+- Line 47: [] (never reached)
+- Line 52: [] (never reached)
+- Line 55: [] (never reached)
+
+The instructions say: "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken. Append 'N' if that branch is not taken." If never encountered, list is empty `[]`.
+
+So annotations:
+Line 30: taken=[N]
+Line 32: taken=[N]
+Line 38: taken=[]
+Line 40: taken=[]
+Line 42: taken=[]
+Line 44: taken=[Y]
+Line 45: taken=[Y]
+Line 47: taken=[]
+Line 52: taken=[]
+Line 55: taken=[]
+
+Let me double-check line 45: `if self.base.is_algebraic is False:` — base is cos(phi). In SymPy, cos(phi).is_algebraic for symbol phi is False (transcendental). So condition True → Y. Returns exp.is_zero = False.
+
+Yes.
+[/THOUGHT]
+
+[ANSWER]
+1 from typing import Callable, TYPE_CHECKING
+2 from .singleton import S
+3 from .expr import Expr
+4 from .logic import fuzzy_bool, fuzzy_not, fuzzy_and, fuzzy_or
+5 
+6 class Pow(Expr):
+7     is_Pow = True
+8     __slots__ = ('is_commutative',)
+9     if TYPE_CHECKING:
+10 
+11         @property
+12         def args(self) -> tuple[Expr, Expr]:
+13             ...
+14 
+15     @property
+16     def base(self) -> Expr:
+17         return self.args[0]
+18 
+19     @property
+20     def exp(self) -> Expr:
+21         return self.args[1]
+22 
+23     def _eval_is_algebraic(self):
+24 
+25         def _is_one(expr):
+26             try:
+27                 return (expr - 1).is_zero
+28             except ValueError:
+29                 return False
+30         if self.base.is_zero or _is_one(self.base): ## [BRANCH]taken=[N][/BRANCH]
+31             return True
+32         elif self.base is S.Exp1: ## [BRANCH]taken=[N][/BRANCH]
+33             s = self.func(*self.args)
+34             if s.func == self.func:
+35                 if self.exp.is_nonzero:
+36                     if self.exp.is_algebraic:
+37                         return False
+38                     elif (self.exp / S.Pi).is_rational: ## [BRANCH]taken=[] [/BRANCH]
+39                         return False
+40                     elif (self.exp / (S.ImaginaryUnit * S.Pi)).is_rational: ## [BRANCH]taken=[] [/BRANCH]
+41                         return True
+42             else: ## [BRANCH]taken=[] [/BRANCH]
+43                 return s.is_algebraic
+44         elif self.exp.is_rational: ## [BRANCH]taken=[Y][/BRANCH]
+45             if self.base.is_algebraic is False: ## [BRANCH]taken=[Y][/BRANCH]
+46                 return self.exp.is_zero
+47             if self.base.is_zero is False: ## [BRANCH]taken=[] [/BRANCH]
+48                 if self.exp.is_nonzero:
+49                     return self.base.is_algebraic
+50                 elif self.base.is_algebraic:
+51                     return True
+52             if self.exp.is_positive: ## [BRANCH]taken=[] [/BRANCH]
+53                 return self.base.is_algebraic
+54         elif self.base.is_algebraic and self.exp.is_algebraic:
+55             if fuzzy_not(self.base.is_zero) and fuzzy_not(_is_one(self.base)) or self.base.is_integer is False or self.base.is_irrational: ## [BRANCH]taken=[] [/BRANCH]
+56                 return self.exp.is_rational
+57 
+[/ANSWER]

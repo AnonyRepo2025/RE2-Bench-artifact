@@ -1,0 +1,85 @@
+We need to figure out what input produces `-1/8` from `_polynomial_integrate`.
+
+The function sums over polynomials (a dict keyed by degree). Each entry contributes by looping over hp_params (lines with normal `hp[0]` and distance `hp[1]`).
+
+Contribution per facet: `integration_reduction(...) * (hp[1]/norm(hp[0]))`.
+
+Then multiply the total by `1/(dims+deg)` where dims=2.
+
+For deg=2, we divide by 4 → to get -1/8, the pre-divided sum must be -1/2.
+
+Consider the unit square `[0,1]²` with polynomial `x*y` (degree 2). Sympy's `polytope_integrate` is known to integrate `x*y` over unit square to `1/4`. That's positive, but maybe polynomial is `-x*y` giving `-1/4`; dividing by 4 gives `-1/16` not -1/8. Hmm.
+
+Try polynomial `x²*y` over unit square: integral = 1/6? Then /4? Wait, in `_polynomial_integrate`, deg comes from key. If key=2, polynomial must be homogeneous degree 2.
+
+Try `-x*y` over unit square: we computed would give -1/4? Actually with deg=2, dims=2, divide by 4 at end; to get -1/8 the sum before division must be -1/2. This is twice -1/4.
+
+If polynomial is `-2*x*y`, integral over square is `-2*(1/4)=-1/2`, then divided by 4 → -1/8. That matches.
+
+So polynomials = {2: -2*x*y}, but we can just give the polynomial as `-2*x*y`? Wait structure shows polynomials: {"2": XXX}. Possibly XXX = -2*x*y.
+
+Facets: unit square has 4 edges: bottom (y=0), right (x=1), top (y=1), left (x=0). Need normals outward, distance = 1 for each side on unit square, with normals of length 1 (so hp[1]/norm(hp[0]) = 1). Facets in sympy intpoly: list of Segment2D: [Segment2D((0,0),(1,0)), Segment2D((1,0),(1,1)), Segment2D((1,1),(0,1)), Segment2D((0,1),(0,0))]. hp_params: for unit square, each side: normal + distance: [( (0,-1), 0? Wait distance from origin is 0 for y=0 line? Actually for line y=0, normal (0,-1) points down, distance from origin 0? Should be distance=0), etc. But then hp[1]=0 kills contribution? Actually in sympy's polytope_integrate, hp_params for polygon's facets are the hyperplane parameters such that the polygon is on the side a·x <= b. For y=0: 0*x + (-1)*y <= 0, so b=0; that gives hp[1]=0. But contribution zero. But known code maybe uses outward normal and distance = 1 for all sides? Wait, for unit square, distance from origin to line y=0 is 0, not 1. So for the bottom side, b=0. So contributions from that side zero? Let's check integration_reduction: if b=0, contribution zero. That may break.
+
+Actually in sympy's integration over polygons with intpoly, hp_params from `hyperplane_normal` etc. For unit square centered at origin maybe? Let's instead take polygon centered at origin: square [-1,1]×[-1,1]? Maybe easier to make each hp[1]=1, norm=1, so hp[1]/norm=1.
+
+Better: take facets as [Segment2D((-1,-1),(1,-1)), Segment2D((1,-1),(1,1)), Segment2D((1,1),(-1,1)), Segment2D((-1,1),(-1,-1))]. hp_params: for bottom: normal (0,-1), distance 1. right: (1,0),1. top: (0,1),1. left: (-1,0),1.
+
+Now polynomial must have integral over that square = -1/2 to give final -1/8? Because divide by 4. Integral of x*y over [-1,1]² = 0. Of x²*y over symmetric =0. So need odd degree? degree 2 polynomial that's not symmetric? E.g. x² over [-1,1]² = (2/3)*2 = 4/3. Too big. x*y integral 0. Try x² - y² integral 0.
+
+Maybe use unit square [0,1]², but that has b=0 for bottom and left edges, so those contribute 0; but top (y=1) b=1, right (x=1) b=1. That might work. Let's test polynomial -2xy over [0,1]²: integral = -1/2 indeed. Sum before division should be -1/2. With bottom and left giving zero contribution? Let's check quickly: integration_reduction computes via boundary integrals. Possibly still works because contributions from top/right give correct. This is plausible.
+
+So simplest: polygons: unit square with facets in CCW order starting at (0,0): [(0,0),(1,0)], [(1,0),(1,1)], [(1,1),(0,1)], [(0,1),(0,0)]. hp_params: for bottom edge y=0: normal (0,-1), b=0; right x=1: (1,0), b=1; top y=1: (0,1), b=1; left x=0: (-1,0), b=0.
+
+Thus in args, we can put facets as list of Segment2D, hp_params list of tuples (normal, b).
+
+Polynomials: {2: -2*x*y}.
+
+Check: Does that produce -1/8? Likely yes.
+
+Thus final input can be:
+
+polynomials: {"2": -2*x*y} but in JSON, we need to represent sympy expression? Probably as string? But structure shows XXX placeholders, we can put the expression as a string or as is? In example, they used raw string for path. We'll use string representation.
+
+But maybe simpler: they used "-2*x*y" as string. I'll go with that.
+
+Also facets and hp_params as list of strings? Probably as list of lists of coordinates? We'll represent facets as list of pairs of points? But they are Segment2D objects; for input prediction, could be represented as list of tuples of points coordinates. We'll keep as list of lists: [[[0,0],[1,0]], ...]. And hp_params as list of [[normal_x, normal_y], b].
+
+But likely they just want the numeric/string values. We'll give plausible representation.
+
+I'll produce input:
+
+polynomials: {"2": "-2*x*y"}
+facets: [ [[0,0],[1,0]], [[1,0],[1,1]], [[1,1],[0,1]], [[0,1],[0,0]] ]
+hp_params: [ [[0,-1],0], [[1,0],1], [[0,1],1], [[-1,0],0] ]
+
+But actual sympy expects sympy objects; however for prediction it's okay to put approximate structure.
+
+Given complexity, I'll finalize with these.
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "polynomials": {
+            "2": "-2*x*y"
+        },
+        "facets": [
+            [[0, 0], [1, 0]],
+            [[1, 0], [1, 1]],
+            [[1, 1], [0, 1]],
+            [[0, 1], [0, 0]]
+        ],
+        "hp_params": [
+            [[0, -1], 0],
+            [[1, 0], 1],
+            [[0, 1], 1],
+            [[-1, 0], 0]
+        ]
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

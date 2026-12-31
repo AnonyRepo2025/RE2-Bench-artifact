@@ -1,0 +1,180 @@
+[THOUGHT]
+The function to invert is `combine_powers(mul)`.
+The output is:
+```json
+{
+    "output": "X*Z"
+}
+```
+And structure is:
+```json
+{
+    "self": {},
+    "args": {
+        "mul": XXX
+    },
+    "kwargs": {}
+}
+```
+
+Let's look at `combine_powers`:
+`combine_powers` is called on a `MatMul` object `mul`.
+The output string is `"X*Z"`.
+What could `mul` be?
+In SymPy tests for `MatMul` (specifically `combine_powers`), let's think about test cases:
+Wait, `X*Y*Y**(-1)*Z` or `X * Y * Y.I * Z`?
+Wait, if `X = MatrixSymbol('X', n, n)`, `Y = MatrixSymbol('Y', n, n)`, `Z = MatrixSymbol('Z', n, n)`:
+When `combine_powers` combines `Y * Y.I` or `Y * Y**(-1)`:
+Wait! If `B = Y.I` (which is `Inverse(Y)`):
+`new_args[-1]` becomes `MatPow(Y, 0).doit(deep=False)` which is `Identity(n)`.
+Wait, does `Identity` combine with `Identity`?
+Wait, what if `mul = X * Y * Y**(-1) * Z`?
+Wait, in `test_matmul.py`, is `combine_powers` tested as:
+`combine_powers(X * Y * Y.I * Z)` or `combine_powers(MatMul(X, Y, Y.I, Z))`?
+Wait, what if `mul` is simply `X*Y*Y**(-1)*Z` or `X*Y*Y.I*Z` or `X*Z`?
+Wait, in sympy:
+If `X, Y, Z` are MatrixSymbols:
+`X * Y * Y**(-1) * Z` evaluated with `evaluate=False` or `MatMul(X, Y, Y.I, Z)`?
+Wait, how is `mul` represented in the JSON structure?
+Let's look at the structure:
+```json
+{
+    "self": {},
+    "args": {
+        "mul": XXX
+    },
+    "kwargs": {}
+}
+```
+In similar benchmarks (like repoexec / execution prediction for sympy), the string representation of `mul` in JSON is `str(mul)`!
+For example:
+`"X*Y*Y**(-1)*Z"` or `"X*Y*Inverse(Y)*Z"` or `"X*Z"`.
+Wait! Is it `"X*Y*Y**(-1)*Z"`?
+In SymPy:
+`str(Inverse(Y))` is `Y**(-1)`.
+When you do `MatMul(X, Y, Y**-1, Z)`:
+`str(MatMul(X, Y, Y**-1, Z))` is `"X*Y*Y**(-1)*Z"`.
+Wait, what about `X * Y * Y.I * Z`?
+In `MatMul(X, Y, Y.I, Z)`:
+Since `Y.I` is `Inverse(Y)` and `str(Inverse(Y))` is `Y**(-1)`:
+`str(MatMul(X, Y, Y.I, Z))` is `"X*Y*Y**(-1)*Z"`.
+Wait, what if `Y**2 * Y**(-1)`? No, `Y` wouldn't cancel completely.
+
+Wait! What if `mul` was:
+Could `Identity` have cancelled if:
+Wait! What does `combine_powers(X*Y*Y**(-1)*Z)` produce?
+Wait! In `combine_powers`:
+Wait, what if `mul` was:
+`MatMul(X, Y, Y**(-1), Z)`?
+Wait, why did `special.__new__` and `special.is_square` get called?
+Because `Identity(n)` was created when `Y` and `Y**(-1)` combined!
+`MatPow(Y, 0).doit(deep=False)` returned `Identity(n)`!
+And in the next iteration, `A = Identity(n)`, so `A.is_square` was checked, which called `special.is_square`!
+And why was `matrixbase.is_square` called?
+Wait! In `combine_powers`:
+`if not isinstance(B_base, MatrixBase):`
+Wait, why is `matrixbase.is_square` called?
+Because `GenericIdentity` or something? No, `isinstance(B_base, MatrixBase)` checks `MatrixBase`.
+Wait, does `MatrixBase.is_square` get called when?
+Wait! In `special.is_square`:
+Does `SpecialMatrix` or `Identity` inherit from `MatrixBase`? No.
+Wait, why did `matrixbase.is_square` appear in the list?
+Because in SymPy:
+`sympy.sympy.matrices.matrixbase.is_square`
+Wait, does `MatrixExpr` call `MatrixBase`?
+Wait, what if `mul` is `X*Y*Y**(-1)*Z`?
+Let's check `str(mul)`:
+In SymPy:
+```python
+>>> X = MatrixSymbol('X', n, n)
+>>> Y = MatrixSymbol('Y', n, n)
+>>> Z = MatrixSymbol('Z', n, n)
+>>> mul = MatMul(X, Y, Y**-1, Z)
+>>> str(mul)
+'X*Y*Y**(-1)*Z'
+```
+Wait, could it be:
+`"X*Y*Y**(-1)*Z"`?
+Wait, what about `"X*Y*(Y**(-1))*Z"`? No, `parenthesize` in `StrPrinter` for `Inverse(Y)`:
+`str(Inverse(Y))` is `Y**(-1)`.
+In `StrPrinter`:
+```python
+def _print_MatMul(self, expr):
+    return '*'.join([self.parenthesize(arg, precedence(expr)) for arg in expr.args])
+```
+Precedence of `MatMul` is `Mul` (40). Precedence of `Inverse` / `Pow` is 50.
+So `parenthesize` does NOT add extra parentheses!
+So it prints as:
+`X*Y*Y**(-1)*Z`!
+
+Wait, could it be:
+`"X*Y*Y**-1*Z"`?
+Wait, `_print_Inverse`:
+```python
+def _print_Inverse(self, expr):
+    return "%s**(-1)" % self.parenthesize(expr.arg, PRECEDENCE["Pow"])
+```
+Notice `%s**(-1)`, it always has parentheses around `-1`!
+So it's `Y**(-1)`.
+
+Wait, could `mul` be `X*Y*Inverse(Y)*Z`?
+In SymPy `str()` never produces `Inverse(Y)` because `_print_Inverse` outputs `**(-1)`.
+So `str(mul)` is `"X*Y*Y**(-1)*Z"`.
+
+Wait! What if `mul` was `X*Y**(-1)*Y*Z`?
+Let's trace `X * Y**(-1) * Y * Z`:
+1. `args = [X, Y**(-1), Y, Z]`.
+2. `new_args = [X]`.
+3. `i = 1`: `A = X`, `B = Y**(-1)`. No match. `new_args = [X, Y**(-1)]`.
+4. `i = 2`: `A = Y**(-1)`, `B = Y`.
+`A = Inverse(Y)`, so `isinstance(A, MatPow)` is False!
+So `A_base = Inverse(Y), A_exp = 1`.
+`B = Y`, so `B_base = Y, B_exp = 1`.
+`A_base == B_base`: `Inverse(Y) == Y` is False!
+`elif not isinstance(B_base, MatrixBase):`
+`B_base_inv = B_base.inverse() = Inverse(Y)`!
+`if B_base_inv is not None and A_base == B_base_inv:`
+`Inverse(Y) == Inverse(Y)` is TRUE!
+`new_exp = A_exp - B_exp = 1 - 1 = 0`! (Calls `__sub__`!)
+`new_args[-1] = MatPow(Inverse(Y), 0).doit(deep=False) = Identity(n)`! (Calls `special.__new__`!)
+And then `A = Identity(n)`, next `B = Z`, `A.is_square` calls `special.is_square`!
+
+Wait, what about `X*Y*Y**(-1)*Z`?
+`A = Y`, `B = Inverse(Y)`.
+`A_base = Y, A_exp = 1`.
+`B_base = Inverse(Y), B_exp = 1`.
+`B_base_inv = Inverse(Y).inverse() = Y`.
+`A_base == B_base_inv` -> `Y == Y` is TRUE!
+`new_exp = A_exp - B_exp = 1 - 1 = 0`! (Calls `__sub__`!)
+Wait, where is `__add__` called?
+Wait! In `sympy/core/numbers.py`:
+`Integer(1) - Integer(1)`:
+Look at `sympy.sympy.core.numbers.__sub__` in the prompt:
+```python
+def __sub__(self, other):
+    if global_parameters.evaluate:
+        if isinstance(other, int):
+            return Integer(self.p - other)
+        elif isinstance(other, Integer):
+            return Integer(self.p - other.p)
+        elif isinstance(other, Rational):
+            return Rational._new(self.p*other.q - other.p, other.q, 1)
+        return Rational.__sub__(self, other)
+    return Rational.__sub__(self, other)
+```
+Wait, does `1 - 1` call `__add__`?
+No, `1 - 1` calls `__sub__`!
+Then why was `numbers.__add__` called?!
+Wait! Where was `__add__` called?
+`new_exp = A_exp + B_exp`!
+When is `A_exp + B_exp` called?
+When `A_base == B_base`!
+Wait! What if `mul` had BOTH `__add__` and `__sub__`?
+Wait! What if `mul = X * Y * Y * Y**(-1) * ...`?
+Or what if `mul = X * Y * Y**(-1) * Z` AND `__add__` is called inside something else?
+Wait! Where else in SymPy is `__add__` called?
+Wait! In `test_combine_powers`:
+Wait, what if the test is:
+`combine_powers(X * Y * Y**(-1) * Z)`?
+Wait, why would someone write `X * Y * Y**(-1) * Z`?
+Because in testing matrix

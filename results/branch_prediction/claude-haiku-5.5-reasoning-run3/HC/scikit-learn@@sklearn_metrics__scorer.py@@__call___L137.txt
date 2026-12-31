@@ -1,0 +1,55 @@
+[THOUGHT]
+Tracing `__call__` with one scorer (`"score"`), `raise_exc=false`, empty kwargs, and a string standing in for the scorer:
+
+- **Line 25:** `self._use_cache(estimator)` is called. Inside it, line 51 checks `len(self._scorers) == 1`. There is one scorer, so this is taken (`Y`) and `_use_cache` returns `False`. Thus `cache = None`.
+- **Line 27:** `_routing_enabled()` is assumed to be False by default, so the `if` is not taken (`N`).
+- **Line 29:** The `else` branch runs, so it is taken (`Y`).
+- **Line 32:** `'sample_weight' in kwargs` is False because kwargs is empty (`N`).
+- **Line 36:** The loop runs once for `"score"`.
+- **Line 38:** `isinstance("EmpiricalCovariance.score", _BaseScorer)` is False, so the `if` is not taken (`N`) and the `else` at line 41 runs. That call raises a TypeError (a string is not callable), which the `except` at line 43 catches. Since `raise_exc` is false, the traceback string is stored.
+
+[/THOUGHT]
+
+[ANSWER]
+17  class _MultimetricScorer:
+18  
+19      def __init__(self, *, scorers, raise_exc=True):
+20          self._scorers = scorers
+21          self._raise_exc = raise_exc
+22  
+23      def __call__(self, estimator, *args, **kwargs):
+24          scores = {}
+25          cache = {} if self._use_cache(estimator) else None
+26          cached_call = partial(_cached_call, cache)
+27          if _routing_enabled(): ## [BRANCH]taken=['N'][/BRANCH]
+28              routed_params = process_routing(self, 'score', **kwargs)
+29          else: ## [BRANCH]taken=['Y'][/BRANCH]
+30              common_kwargs = {arg: value for arg, value in kwargs.items() if arg != 'sample_weight'}
+31              routed_params = Bunch(**{name: Bunch(score=common_kwargs.copy()) for name in self._scorers})
+32              if 'sample_weight' in kwargs: ## [BRANCH]taken=['N'][/BRANCH]
+33                  for name, scorer in self._scorers.items():
+34                      if scorer._accept_sample_weight():
+35                          routed_params[name].score['sample_weight'] = kwargs['sample_weight']
+36          for name, scorer in self._scorers.items():
+37              try:
+38                  if isinstance(scorer, _BaseScorer): ## [BRANCH]taken=['N'][/BRANCH]
+39                      score = scorer._score(cached_call, estimator, *args, **routed_params.get(name).score)
+40                  else:
+41                      score = scorer(estimator, *args, **routed_params.get(name).score)
+42                  scores[name] = score
+43              except Exception as e:
+44                  if self._raise_exc:
+45                      raise e
+46                  else:
+47                      scores[name] = format_exc()
+48          return scores
+49  
+50      def _use_cache(self, estimator):
+51          if len(self._scorers) == 1: ## [BRANCH]taken=['Y'][/BRANCH]
+52              return False
+53          counter = Counter([_check_response_method(estimator, scorer._response_method).__name__ for scorer in self._scorers.values() if isinstance(scorer, _BaseScorer)])
+54          if any((val > 1 for val in counter.values())):
+55              return True
+56          return False
+57 
+[/ANSWER]

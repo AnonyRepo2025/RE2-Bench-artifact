@@ -1,0 +1,51 @@
+[THOUGHT]
+The method `get_params` is called with `deep=False` on an instance whose class is presumably an estimator (AffinityPropagation-like). It calls `self._get_param_names()`.
+
+In `_get_param_names`:
+- `init = cls.__init__` (no `deprecated_original` likely) → `init` is the actual `__init__`.
+- Line 12: `if init is object.__init__:` → this is False since the class defines its own `__init__`. So branch taken = N (only evaluated once).
+- Line 17: `if p.kind == p.VAR_POSITIONAL:` for each parameter in the signature (excluding self and **kwargs). The `__init__` of such an estimator typically has parameters: damping, max_iter, convergence_iter, copy, preference, affinity, random_state — no *args. So for each parameter, VAR_POSITIONAL check is False. There are 7 parameters, so 7 N's.
+
+So the branch list for line 12: [N]; for line 17: [N, N, N, N, N, N, N] (7 times).
+
+Now back in `get_params`: there's no branch marker inside the loop, only branches at lines 12 and 17. The `deep and hasattr(...)` is not marked as branch, so we don't annotate it. The loop over keys has no branch marker.
+
+So final: line 12 → [N], line 17 → [N, N, N, N, N, N, N].
+
+Wait — check: is `_get_param_names` called only once? Yes, in the for loop header. So branch points encountered once for line 12, and 7 times for line 17.
+
+Number of parameters in __init__ = 7 (damping, max_iter, convergence_iter, copy, preference, affinity, random_state). So 7 iterations of the for p in parameters loop.
+[/THOUGHT]
+
+[ANSWER]
+1 import inspect
+2 from sklearn.utils._metadata_requests import _MetadataRequester, _routing_enabled
+3 from sklearn.utils._repr_html.base import ReprHTMLMixin, _HTMLDocumentationLinkMixin
+4 from sklearn.utils._repr_html.estimator import estimator_html_repr
+5 
+6 class BaseEstimator(ReprHTMLMixin, _HTMLDocumentationLinkMixin, _MetadataRequester):
+7     _html_repr = estimator_html_repr
+8 
+9     @classmethod
+10     def _get_param_names(cls):
+11         init = getattr(cls.__init__, 'deprecated_original', cls.__init__)
+12         if init is object.__init__: ## [BRANCH]taken=[N][/BRANCH]
+13             return []
+14         init_signature = inspect.signature(init)
+15         parameters = [p for p in init_signature.parameters.values() if p.name != 'self' and p.kind != p.VAR_KEYWORD]
+16         for p in parameters:
+17             if p.kind == p.VAR_POSITIONAL: ## [BRANCH]taken=[N, N, N, N, N, N, N][/BRANCH]
+18                 raise RuntimeError("scikit-learn estimators should always specify their parameters in the signature of their __init__ (no varargs). %s with constructor %s doesn't  follow this convention." % (cls, init_signature))
+19         return sorted([p.name for p in parameters])
+20 
+21     def get_params(self, deep=True):
+22         out = dict()
+23         for key in self._get_param_names():
+24             value = getattr(self, key)
+25             if deep and hasattr(value, 'get_params') and (not isinstance(value, type)):
+26                 deep_items = value.get_params().items()
+27                 out.update(((key + '__' + k, val) for k, val in deep_items))
+28             out[key] = value
+29         return out
+30 
+[/ANSWER]

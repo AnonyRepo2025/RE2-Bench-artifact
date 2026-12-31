@@ -1,0 +1,96 @@
+Let's go step by step.  
+
+We are calling:
+
+```python
+get_metadata_routing(self)
+```
+
+and the output has only one consumer: `"consumesmetadata"`, whose mapping is for the **final estimator** (because it contains `'predict'`, `'predict_proba'`, etc.).  
+
+---
+
+From the mapping in the output:
+
+- `{'caller': 'fit', 'callee': 'fit'}, {'caller': 'fit', 'callee': 'transform'}` → this matches the `else` branch in `get_metadata_routing` for final estimator (meaning it does **not** have `fit_transform` method, but does have `fit` and `transform`).
+- `'predict'` → `'predict'`, etc. confirms this is the final estimator mapping when `hasattr(final_est, 'fit_transform')` is False.
+
+---
+
+From the function:
+
+1. **Loop over all but last step**: `_iter(with_final=False, filter_passthrough=True)` yields only non-`None`, non-`'passthrough'` transformers before the last step.  
+But the output shows no other consumers aside from `"consumesmetadata"` — so in `steps[:-1]`, all are `None` or `"passthrough"`.
+
+2. **Last step**:  
+The last step is named `"consumesmetadata"`, and it must have `fit` and `transform` but **no** `fit_transform`. This gave mapping shown.
+
+---
+
+We must ensure `final_est is not None` and `!= 'passthrough'` — but here final_est is our consumer.  
+
+Let’s construct `steps`:
+
+- We need at least the final step `('consumesmetadata', <estimator>)` with `fit`, `transform` but no `fit_transform`.
+- Preceding steps can be anything that gets filtered out by `filter_passthrough=True` — i.e., either `None` or `'passthrough'`.
+- Even simpler: `steps` could be just one step: `[('consumesmetadata', estimator)]` — then `_iter(with_final=False)` yields nothing (stop = 0), so router only has final. That matches output exactly.
+
+---
+
+So:
+
+```
+steps = [('consumesmetadata', SomeEstimatorWithFitAndTransformNoFitTransform())]
+```
+
+Other args:
+
+- `transform_input` default `None`
+- `memory` default `None`
+- `verbose` default `False`
+
+Those don’t affect routing.
+
+---
+
+Final input:
+
+```json
+{
+    "self": {
+        "steps": [["consumesmetadata", <estimator object>]],
+        "transform_input": null,
+        "memory": null,
+        "verbose": false
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+Since JSON can't represent the actual object, likely in dataset they encode it as placeholder — perhaps `"XXX"` or `"estimator"`. We’ll put `"estimator"` to represent the final step’s estimator.
+
+---
+
+**[THOUGHT]**  
+1. Output’s only consumer is `'consumesmetadata'` with the final-estimator method mapping (no `fit_transform`, but has `fit`, `predict`, etc.).  
+2. This means `steps[-1]` is `('consumesmetadata', estimator)` and all earlier steps are passthrough/None, causing `_iter(with_final=False)` to yield nothing.  
+3. Thus minimal `steps` = `[('consumesmetadata', <estimator>)]`. Defaults for other init params.  
+
+Given estimator can’t be serialized, placeholder "estimator" will do in structure.  
+
+**[/THOUGHT]**
+
+**[INPUT]**
+```json
+{
+    "self": {
+        "steps": [["consumesmetadata", "estimator"]],
+        "transform_input": null,
+        "memory": null,
+        "verbose": false
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+**[/INPUT]**

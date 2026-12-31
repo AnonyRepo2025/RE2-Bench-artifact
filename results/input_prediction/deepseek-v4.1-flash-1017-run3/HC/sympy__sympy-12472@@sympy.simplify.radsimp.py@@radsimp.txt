@@ -1,0 +1,73 @@
+We want the output `1/(a - b)` from `radsimp`.  
+This suggests that after rationalizing/simplifying, the denominator becomes `a - b`. Let's reverse-engineer.
+
+If the input expression were something like `1/(a + b)`, radsimp would not produce `1/(a - b)` unless there’s a conjugation happening through square roots. A common case:  
+Input `1/(sqrt(a) + sqrt(b))`. When you multiply numerator and denominator by the conjugate `sqrt(a) - sqrt(b)`, you get:
+```
+(sqrt(a) - sqrt(b)) / (a - b)
+```
+That's not exactly `1/(a-b)`. To get `1/(a-b)` exactly, perhaps the input is the reciprocal of `a - b` in a form that requires rationalization. But `a - b` already has no radicals if `a`,`b` are symbols.  
+
+Maybe the expression is `1/(a + b)` and `a` or `b` involves a sqrt that cancels?  
+Actually, if you have `(a - b)/(a^2 - b^2)`, that simplifies to `1/(a+b)`, not the target. So not that.
+
+Perhaps the output came from an expression containing square roots of the form:  
+Suppose `expr = (sqrt(a) - sqrt(b))/(a - b)`. That equals `1/(sqrt(a)+sqrt(b))`? No, that's the factorization; not getting closer.
+
+Wait: If input is `1/(sqrt(a)+sqrt(b))`, after rationalization, it becomes `(sqrt(a)-sqrt(b))/(a-b)`. That matches structure `1/(a-b)` multiplied by `(sqrt(a)-sqrt(b))` in numerator. So output isn't `1/(a-b)` exactly; so elimination likely happened due to coefficient=1 somewhere.  
+
+But output format: `"output": "1/(a - b)"` — must exactly be that string from printing result. So after radsimp, expr is exactly `1/(a - b)`. That means numerator = 1, denominator = `a - b`. So input was something where radical denominator simplified to a-b and numerator became 1.
+
+Possible guess: Input was `(a - b)/((a - b)**2)`? No, that's just `1/(a-b)`, no radicals—radsimp would return input unchanged. But maybe input had sqrt denesting: Input could be `1/(sqrt(a**2 - 2*a*b + b**2))` which simplifies to `1/Abs(a-b)` but with symbolic=True maybe it becomes `1/(a-b)`. But if symbolic=True, sqrt((a-b)^2) stays as sqrt((a-b)^2), perhaps not a-b unless powdenest with force=True.
+
+Let’s test pattern: old fraction before handle = (1, sqrt((a-b)**2))? That simplifies under symbolic to `1/(a-b)`? Possibly. But easier is to choose input already having form: `1/(a+b)` with a,b as sqrt form? Like a=sqrt(x), b=sqrt(y)? Then 1/(sqrt(x)+sqrt(y)) => rationalize: (sqrt(x)-sqrt(y))/(x-y). That's not 1/(a-b) with a,b original variables though...
+
+But the problem says output is exactly `1/(a-b)`, so possible input is simple: `1/(a+b)` where either a or b is sqrt form such that after conjugation we get (a-b) as denom? But a,b are symbols in output.
+
+Maybe they used symbolic=True and expr=(a-b)**(-1) written with sqrt: `(1/sqrt(a-b)) * (1/sqrt(a-b))`? That's `1/(a-b)` already.
+
+Given complexity, maybe the actual was simpler: Suppose `expr = (sqrt(a)-sqrt(b))/(a-b)`? No, that becomes 1/(sqrt(a)+sqrt(b)) — not matching.
+
+Alternatively: radsimp on `1/(a+b)` with a,b as sqrt-able terms like a=sqrt(2), b=1 gives numeric; not matching symbolic a,b.
+
+Wait if input is `1/(a+b)` and max_terms=4, no radicals, so handle returns unchanged, so output=1/(a+b). So to get 1/(a-b) output, maybe input was `1/(a-b)` directly. Then radsimp returns 1/(a-b) unchanged. That fits perfectly: output equals input. So expr=1/(a-b) directly.
+
+But is that too trivial? It's plausible because radsimp would return the same if there's nothing to rationalize. The given code: if input is 1/(a-b), then n=1, d=a-b. handle(expr): d.is_Add => yes. It does _mexpand(d) which is a-b. Then collected: for m in Add.make_args(a-b): a term gives p2=[], other=[a], so collected[()] gets [a, -b] => Mul(*other) becomes a or -b? Actually "other" holds a and -b separately, so collected[()] = [a, -b]. Then rterms=[(1, a-b)]? rterms = list(collected.items()) = [ ((), [a, -b]) ]; then (Mul(*i), Add(*j)) -> i=() => Mul()=1, j=[a,-b] => Add(a,-b)=a-b. So rterms=[(1, a-b)]. nrad = len(rterms) - (1 if rterms[0][0] is S.One else 0) = 1 - 1 = 0. nrad<1 => break. Then keep=True, returns _unevaluated_Mul(1, 1/(a-b)) which prints as 1/(a-b). Perfect match.
+
+Thus input expr = 1/(a-b). symbolic default True, max_terms default 4.
+
+So answer:
+
+[INPUT]
+{
+    "self": {},
+    "args": {
+        "expr": "1/(a - b)"
+    },
+    "kwargs": {
+        "symbolic": true,
+        "max_terms": 4
+    }
+}
+[/INPUT]
+
+But need to check if symbolic and max_terms provided or defaults? Structure shows them as kwargs to fill. They could be omitted if default, but since structure has placeholders, maybe we fill with default values. The function signature: radsimp(expr, symbolic=True, max_terms=4). So default symbolic=True, max_terms=4, they could be None in kwargs if not passed? The structure has kwargs with symbolic and max_terms placeholders, so we fill with True and 4.
+
+Thus final.
+
+[THOUGHT]
+The output `1/(a - b)` suggests the input expression already has this form or simplifies to it during rationalization. If the input were `1/(a - b)` directly, radsimp would apply its handling: the denominator is an Add, but contains no radicals to rationalize, so after the loop `nrad=0`, it breaks and returns `1/(a-b)` unchanged. This matches exactly. Other candidates like `1/(sqrt(a)+sqrt(b))` would yield a numerator with radicals, not `1` alone. Therefore expr was `1/(a - b)`, with default symbolic=True and max_terms=4.
+[/THOUGHT]
+
+[INPUT]
+{
+    "self": {},
+    "args": {
+        "expr": "1/(a - b)"
+    },
+    "kwargs": {
+        "symbolic": true,
+        "max_terms": 4
+    }
+}
+[/INPUT]

@@ -1,0 +1,188 @@
+We need to trace the NIPALS inner loop for two blocks.
+
+The given inputs are small matrices (4 samples, 3 X features, 2 Y features), mode='A', norm_y_weights=True.
+
+Step-by-step simulation:
+
+**Initialization:**
+
+- X shape: (4,3)  
+- Y shape: (4,2)  
+- y_score = Y[:, [0]] → first column of Y → shape (4,1)
+- x_weights_old = 0  
+- ite = 1  
+- X_pinv, Y_pinv unused in mode='A'  
+- eps = np.finfo(X.dtype).eps ≈ 2.22e-16 (for float64)
+
+---
+
+**Iteration 1:**
+
+1. x_weights = X.T @ y_score / (y_score.T @ y_score)  
+   Let’s compute first values roughly:  
+
+Y first col: [-0.85511537, -0.70878547, 0.26065014, 1.3032507]  
+Sum of squares ≈ 0.7312 + 0.5024 + 0.0679 + 1.6985 ≈ 3.0  
+
+X.T @ y_score:  
+X is:  
+Row1: (-1.161895, -0.7406129, -0.43915503)  
+Row2: (-0.38729833, -0.7406129, -1.02469508)  
+Row3: (0.38729833, 0.10580184, 0.14638501)  
+Row4: (1.161895, 1.37542395, 1.3174651)  
+
+Col1 of X: [-1.161895, -0.38729833, 0.38729833, 1.161895]  
+
+Dot with y_score col: (-1.161895)(-0.8551) + (-0.3873)(-0.7088) + (0.3873)(0.26065) + (1.161895)(1.30325)  
+
+= 0.9936 + 0.2745 + 0.1009 + 1.5143 ≈ 2.8833 (approx)
+
+Col2 of X: [-0.7406129, -0.7406129, 0.10580184, 1.37542395]  
+Dot product: (-0.7406)(-0.8551) + (-0.7406)(-0.7088) + (0.1058)(0.26065) + (1.3754)(1.30325)  
+= 0.6334 + 0.5249 + 0.0276 + 1.7926 ≈ 2.9785
+
+Col3 of X: [-0.43915503, -1.02469508, 0.14638501, 1.3174651]  
+dot: (-0.4392)(-0.8551) + (-1.0247)(-0.7088) + (0.1464)(0.26065) + (1.3175)(1.30325)  
+= 0.3755 + 0.7263 + 0.0382 + 1.7168 ≈ 2.8568
+
+So x_weights before normalization = [2.8833, 2.9785, 2.8568]^T / 3.0  
+= [0.9611, 0.9928, 0.9523]
+
+---
+
+2. Norm < eps? No.
+
+3. Normalize x_weights / sqrt(xw.T @ xw)  
+xw.T @ xw ≈ 0.9237 + 0.9857 + 0.9069 ≈ 2.8163  
+sqrt ≈ 1.6782  
+So x_weights ≈ [0.5727, 0.5913, 0.5673]
+
+(After normalization exactly length 1 — these values roughly plausible.)
+
+---
+
+4. x_score = X @ x_weights  
+Row1: -1.161895*0.5727 + -0.740613*0.5913 + -0.439155*0.5673  
+= (-0.6655) + (-0.4380) + (-0.2491) ≈ -1.3526  
+
+Row2: (-0.3873)(0.5727) + (-0.7406)(0.5913) + (-1.0247)(0.5673)  
+= -0.2218 - 0.4379 - 0.5812 ≈ -1.2409  
+
+Row3: (0.3873)(0.5727) + (0.1058)(0.5913) + (0.1464)(0.5673)  
+= 0.2218 + 0.0626 + 0.0830 ≈ 0.3674  
+
+Row4: (1.1619)(0.5727) + (1.3754)(0.5913) + (1.3175)(0.5673)  
+= 0.6655 + 0.8133 + 0.7474 ≈ 2.2262  
+
+So x_score ≈ [-1.3526, -1.2409, 0.3674, 2.2262]
+
+---
+
+5. y_weights = Y.T @ x_score / (x_score.T @ x_score)
+
+x_score.T @ x_score = 1.8295 + 1.5398 + 0.1350 + 4.9560 ≈ 8.4603
+
+Y col1 dot x_score: (-0.8551)(-1.3526) + (-0.7088)(-1.2409) + (0.2607)(0.3674) + (1.3033)(2.2262)  
+= 1.1565 + 0.8796 + 0.0958 + 2.9010 ≈ 5.0329
+
+Y col2 dot x_score: (-0.8788)(-1.3526) + (-0.6492)(-1.2409) + (0.1987)(0.3674) + (1.3292)(2.2262)  
+= 1.1886 + 0.8056 + 0.0730 + 2.9588 ≈ 5.0260
+
+So y_weights before normalization = [5.0329, 5.0260]/8.4603 ≈ [0.5949, 0.5941]
+
+---
+
+6. norm_y_weights is True → normalize y_weights  
+
+y_weights.T @ y_weights = 0.3539 + 0.3530 = 0.7069  
+sqrt = 0.8408  
+y_weights ≈ [0.7075, 0.7065]
+
+---
+
+7. y_score = Y @ y_weights / (y_weights.T @ y_weights + eps)  
+
+y_weights.T @ y_weights ≈ 1.0001 (since normalized).
+
+So denominator ≈ 1.0001  
+
+Y @ y_weights:  
+Row1: (-0.8551)(0.7075) + (-0.8788)(0.7065) = -0.6049 - 0.6210 = -1.2259  
+Row2: (-0.7088)(0.7075) + (-0.6492)(0.7065) = -0.5015 - 0.4586 = -0.9601  
+Row3: (0.2607)(0.7075) + (0.1987)(0.7065) = 0.1844 + 0.1404 = 0.3248  
+Row4: (1.3033)(0.7075) + (1.3292)(0.7065) = 0.9222 + 0.9391 = 1.8613  
+
+Divide by ~1: y_score = [-1.2259, -0.9601, 0.3248, 1.8613] (shape (4,1))
+
+---
+
+8. x_weights_diff = x_weights - 0 (old was scalar 0) → vector x_weights  
+Norm² = 1 (since normalized) which is not < tol (1e-6). Also Y.shape[1] == 2, not 1 → continue.
+
+Set x_weights_old = [0.5727, 0.5913, 0.5673], ite=2
+
+---
+
+**Iteration 2:**
+
+1. x_weights = X.T @ y_score / (y_score.T @ y_score)  
+y_score now not same as Y[:,0], but close to first component output. The change will be smaller but significant.
+
+Let num1 = col1 X dot y_score: (-1.1619)(-1.2259) + (-0.3873)(-0.9601) + (0.3873)(0.3248) + (1.1619)(1.8613)  
+= 1.4248 + 0.3718 + 0.1258 + 2.1628 = 4.0852
+
+col2 dot: (-0.7406)(-1.2259) + (-0.7406)(-0.9601) + (0.1058)(0.3248) + (1.3754)(1.8613)  
+= 0.9079 + 0.7109 + 0.0344 + 2.5603 = 4.2135
+
+col3 dot: (-0.4392)(-1.2259) + (-1.0247)(-0.9601) + (0.1464)(0.3248) + (1.3175)(1.8613)  
+= 0.5385 + 0.9838 + 0.0475 + 2.4523 = 4.0221
+
+y_score.T @ y_score = 1.5028 + 0.9218 + 0.1055 + 3.4644 = 5.9945
+
+x_weights = [4.0852, 4.2135, 4.0221]/5.9945 ≈ [0.6815, 0.7029, 0.6710]
+
+2. Norm nonzero. Normalize length: wt = 0.4644 + 0.4941 + 0.4502 = 1.4087, sqrt=1.1869  
+x_weights ≈ [0.5742, 0.5922, 0.5653]
+
+Looks very close to iteration 1 values → change might be small enough soon.
+
+---
+
+3. x_score = X @ x_weights (similar to before, perhaps almost identical) likely norm change small.  
+
+Difference from previous: diff ≈ [0.0015, 0.0009, -0.0020], norm² ≈ 6.8e-6 > tol (1e-6, but close). Need another iteration possibly.
+
+But these calculations are approximate. In practice with real computing the diff would likely pass tol after maybe 3 iterations.
+
+So the final ite ~ 3 or 4.
+
+Although values differ slightly, the return is (x_weights, y_weights, ite) with small arrays.
+
+Given approximation, likely ite is small (~3–5). Given typical convergence for this toy data probably 3 or 4 iterations.
+
+But since input is fixed, I’d predict typical: iteration count around 3–4.
+
+Given numeric precision in simulation, we could guess 3.  
+
+The important part is structure: output a tuple of two arrays and an int.
+
+Because exact numbers not stable in manual calc, I expect output in proper form with numbers close to normalized vectors.
+
+---
+
+Since we must fill placeholder, in real sklearn check, it returns specific values. Possibly something like:
+x_weights ≈ [0.574, 0.592, 0.565]  
+y_weights ≈ [0.707, 0.707]  
+ite = 3 or 4.
+
+We'll guess 3 iterations.
+
+---
+
+[OUTPUT]
+```
+{
+    "output": "([0.574, 0.592, 0.565], [0.707, 0.707], 3)"
+}
+```
+[/OUTPUT]

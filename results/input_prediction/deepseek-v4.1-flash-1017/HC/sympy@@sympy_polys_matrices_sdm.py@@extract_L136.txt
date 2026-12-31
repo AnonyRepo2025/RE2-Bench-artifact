@@ -1,0 +1,132 @@
+We are given the output:
+
+```
+{
+    "0": {"0": 1},
+    "1": {"0": 1},
+    "2": {"0": 1}
+}
+```
+
+This is an SDM (dict-of-dicts), with keys 0, 1, 2 as row indices, each has column 0 → value 1.
+
+From the code:
+
+```python
+def extract(self, rows, cols):
+    if not (self and rows and cols):
+        return self.zeros((len(rows), len(cols)), self.domain)
+    ...
+    return self.new(sdm2, (len(rows), len(cols)), self.domain)
+```
+
+The output shape is: 3 rows × 1 column, based on the result: 3 keys (0,1,2) each with column 0. So:
+
+len(rows) = 3, len(cols) = 1.
+
+That means `rows` has 3 elements, `cols` has 1 element.
+
+The code logic maps: for each i2, i1 in enumerate(rows): rowmap[i1 % m].append(i2).
+
+Given the result has keys i2=0,1,2 (since output dict keys are 0,1,2): That means the final sdm2 keys are i2 values from 0..2.
+
+To get all 3 output rows filled (each with col j2=0), the original sdm1 must have had entries matching those i1 row indices from `rows`.
+
+But we need to match the number of rows in result = len(rows) = 3 and number of columns = len(cols) = 1. The fact that result has exactly keys 0,1,2 implies that all rows in `rows` were populated. That means each i1 in rows corresponded to some existing row in sdm1 that had column j1 in colset.
+
+Now, from the result all i2 entries get column j2=0 with value 1.
+
+Notice: output values all equal 1, so row1_j1 = 1 for those matched.
+
+Let's figure out simpler path: maybe self is 1×1 with value 1 at (0,0), and we extract with rows=[0,0,0], cols=[0]? But if rows=[0,0,0], then rowmap[0] = [0,1,2]. Then sdm1 has key 0: {0:1}; colset = {0}; so row1_j1=1; for j2 in colmap[0] (which is [0]): sdm2[0] = {0:1}; then for i2 in rowmap[0]=[0,1,2]: sdm2[0],sdm2[1],sdm2[2] each = {0:1}. That matches the output with shape (3,1).
+
+Thus self = SDM({0:{0:1}}, (1,1), domain), rows=[0,0,0], cols=[0].
+
+But check boundaries: m=1, n=1. -m <= min(rows) <= max(rows) < m → -1 <= 0 <= 0 < 1 OK.
+
+And -n <= min(cols) <= max(cols) < n → -1 <= 0 <= 0 < 1 OK.
+
+So self.shape = (1,1), rows=1, cols=1.
+Domain: unknown, but probably ZZ or QQ? Could be anything. Given no info, maybe domain=ZZ.
+
+In structure: "domain": XXX, we can put null or "ZZ"? The example used domain not relevant, maybe we can put null but it's an object. Maybe leave as null? No, in example they put domain? Wait, structure doesn't specify type explicitly; they put null for missing info? But the given example input had domain? Actually, structure here: "domain": XXX — no clue from output, so guess ZZ.
+
+But careful: the output "0": {"0": 1} — value is int 1 (not domain element). In the example they used domain=QQ for similar? But in this case, with 1 as integer, domain=ZZ possible.
+
+Let's choose domain=ZZ to be safe.
+
+Thus:
+
+self: shape=(1,1), rows=1, cols=1, domain="ZZ". Wait, domain is an object, but in JSON representation, maybe we put string? But in example, they put something else. In given structure, domain is a key inside self with XXX. We can put "ZZ". Not sure if domain should be null. Let's keep it as "ZZ" assuming SymPy domain object serialized as "ZZ".
+
+Actually the example didn't have domain, so they left as it was? No, they had _trace: {} etc.
+
+Anyway, we'll fill:
+
+args: rows=[0,0,0], cols=[0].
+
+But double-check: maybe simpler is self has shape (3,1) with col 0 all 1's? Then extract rows=[0,1,2], cols=[0] → but then rowmap[0]=[0], rowmap[1]=[1], rowmap[2]=[2] (i2=0,1,2 respectively) so sdm2[0]={0:1}, sdm2[1]={0:1}, sdm2[2]={0:1}. That also matches output keys with shape (3,1). That case self.shape=(3,1), rows=3, cols=1; domain=ZZ. Then extract(rows=[0,1,2], cols=[0]).
+
+Which is more likely? The repeated [0,0,0] is unusual but valid; the latter [0,1,2] is more natural? But then basis: m=3,n=1; boundaries: min(rows)=0,max=2<3 OK; min(cols)=0,max=0<1 OK. Result: rowset={0,1,2}, colset={0}; sdm1 has all rows; row1 for i1=0:{0:1}, i1=1:{0:1}, i1=2:{0:1}. For each row: for j1=0 in colset: row1_j1=1; colmap[0]=[0] so row2={0:1}; for i2 in rowmap[i1]: rowmap[0]=[0] → sdm2[0]={0:1}; rowmap[1]=[1] → sdm2[1]={0:1}; rowmap[2]=[2] → sdm2[2]={0:1}. That matches exactly output.
+
+This is simpler: original self is 3×1 with all 1's in column 0. Extract with rows=[0,1,2], cols=[0].
+
+Which one is correct? The problem is we can't know for sure, but the latter is simpler because no duplicate row indices. I'll go with that.
+
+So self: shape=(3,1), rows=3, cols=1, domain=ZZ (or None if unknown; maybe "ZZ").
+
+Thus input:
+
+[INPUT]
+{
+    "self": {
+        "shape": [3, 1],
+        "rows": 3,
+        "cols": 1,
+        "domain": "ZZ"
+    },
+    "args": {
+        "rows": [0, 1, 2],
+        "cols": [0]
+    },
+    "kwargs": {}
+}
+[/INPUT]
+
+But wait — the output is an SDM with keys 0,1,2 each mapping to {"0": 1}. That is exactly same as the self in this scenario if self were 3×1 all ones. But here we're calling extract on self, so self could be the same as output. That means extrct might just be returning the same. If self already had that structure, extract could copy it. But with rows=[0,1,2] and cols=[0] it's identical.
+
+So I think self is SDM({0:{0:1},1:{0:1},2:{0:1}}, (3,1), ZZ). Then extract(rows=[0,1,2], cols=[0]) yields same.
+
+Yes, that works perfectly.
+
+Thus: domain is ZZ.
+
+So final answer as above.
+
+[THOUGHT]
+The output has 3 rows (0,1,2) each with only column 0 set to 1, shape (3,1). We must produce this via extract.
+
+If self already has shape (3,1) with entries (0,0),(1,0),(2,0) = 1, and we extract rows=[0,1,2], cols=[0], then logic maps each row to itself and column 0 to itself, reproducing the same structure. Boundaries hold since 0 ≤ rows < 3 and 0 ≤ cols < 1. Domain probably ZZ (since values are integers).
+
+Thus inputs:
+self.shape = (3,1), rows=3, cols=1, domain=ZZ
+args.rows = [0,1,2], args.cols=[0].
+
+The output matches exactly.
+[/THOUGHT]
+
+[INPUT]
+{
+    "self": {
+        "shape": [3, 1],
+        "rows": 3,
+        "cols": 1,
+        "domain": "ZZ"
+    },
+    "args": {
+        "rows": [0, 1, 2],
+        "cols": [0]
+    },
+    "kwargs": {}
+}
+[/INPUT]

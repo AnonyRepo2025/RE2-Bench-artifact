@@ -1,0 +1,130 @@
+[THOUGHT]
+We trace `_get_metadata_request`.  
+- Line 57: `if hasattr(self, '_metadata_request'):` — self only has "registry", no _metadata_request → not taken → ['N']  
+- Line 59: else branch → taken → ['Y']  
+
+Inside else, line 62 calls `_get_class_level_metadata_request_values(method)` for each method in `SIMPLE_METHODS`. But since the given input doesn't specify SIMPLE_METHODS and likely many methods are absent, we must reason for each call:
+
+For each method in SIMPLE_METHODS:
+- Line 40: `if not hasattr(cls, method) or not inspect.isfunction(getattr(cls, method)):`  
+  Here `cls` is the class `_MetadataRequester`, which does not define most fit/predict methods (they're only under TYPE_CHECKING). So `hasattr` is False for these typical methods → condition true → taken → ['Y'], then return {} immediately, skipping line 48 loop.
+
+But wait — could any method exist as a real function? The class defines no fit/predict/etc except inside if TYPE_CHECKING (which is False at runtime). So `hasattr` is False for all SIMPLE_METHODS methods (fit, predict, etc.) ⇒ for each call, line 40 is taken ['Y'], return {} so line 48 never reached.
+
+So sequence of branches encountered in execution order:
+
+1. Line 57: N (skip if)
+2. Line 59: Y (else taken)
+3. For each method in SIMPLE_METHODS (let's say N methods), line 40 taken Y each time, line 48 not encountered.
+
+Thus overall branch annotations (in encounter order):
+- 57: N
+- 59: Y
+- 40: Y repeated for each SIMPLE_METHODS call (number unknown—but typical SIMPLE_METHODS length maybe 10? The example doesn't specify). But our job: replace only ?? in the code given. Only branches present: lines 40, 48, 57, 59.
+
+Line 48 is inside the for loop over base classes, but we never reach it because line 40 returns early for all calls. Therefore line 48 is never encountered during execution → taken list for line 48 is empty [].
+
+So final:
+- Line 40: list of 'Y' repeated for each method in SIMPLE_METHODS (assume all absent → Y each time). Since input doesn't specify SIMPLE_METHODS contents, likely they are a known list (fit, partial_fit, predict, predict_proba, predict_log_proba, decision_function, score, split, transform, inverse_transform). That's 10 methods. So line 40 branch taken=['Y']*10.
+
+But wait—if a method exists as function (maybe none), but to be safe: input says self has only "registry", no methods → so all absent → Y each time.
+
+So output:  
+40: ['Y']*10 (but need exact? We can't know SIMPLE_METHODS, but assume standard 10).  
+
+Given typical sklearn SIMPLE_METHODS = ['fit', 'partial_fit', 'predict', 'predict_proba', 'predict_log_proba', 'decision_function', 'score', 'split', 'transform', 'inverse_transform'] → length 10.
+
+Thus line 40: ten Y's. Line 48: [].
+
+Final annotation:
+- Line 40: ['Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y']
+- Line 48: []
+- Line 57: ['N']
+- Line 59: ['Y']
+
+But check code: line 57,59 appear once. Good.
+
+Therefore replace:
+
+Line 40: taken=['Y','Y','Y','Y','Y','Y','Y','Y','Y','Y']  
+Line 48: taken=[]  
+Line 57: taken=['N']  
+Line 59: taken=['Y']
+
+But wait! Could get_class_level be called with method not in SIMPLE_METHODS? No, loop only over SIMPLE_METHODS. So yes.
+
+One more: line 48 is inside nested loops over base classes and their attrs; but never reached. So [].
+
+However line 40 also could be reached multiple times—but only if called for each method in SIMPLE_METHODS. That's 10 times. So list length 10 of Y.
+
+Check: if any method exists as function? Not in this class. So condition true.
+
+Thus final answer.
+[/THOUGHT]
+
+[ANSWER]
+1 import inspect
+2 from collections import defaultdict, namedtuple
+3 from typing import TYPE_CHECKING, Optional, Union
+4 
+5 class _MetadataRequester:
+6     if TYPE_CHECKING:
+7 
+8         def set_fit_request(self, **kwargs):
+9             pass
+10 
+11         def set_partial_fit_request(self, **kwargs):
+12             pass
+13 
+14         def set_predict_request(self, **kwargs):
+15             pass
+16 
+17         def set_predict_proba_request(self, **kwargs):
+18             pass
+19 
+20         def set_predict_log_proba_request(self, **kwargs):
+21             pass
+22 
+23         def set_decision_function_request(self, **kwargs):
+24             pass
+25 
+26         def set_score_request(self, **kwargs):
+27             pass
+28 
+29         def set_split_request(self, **kwargs):
+30             pass
+31 
+32         def set_transform_request(self, **kwargs):
+33             pass
+34 
+35         def set_inverse_transform_request(self, **kwargs):
+36             pass
+37 
+38     @classmethod
+39     def _get_class_level_metadata_request_values(cls, method: str):
+40         if not hasattr(cls, method) or not inspect.isfunction(getattr(cls, method)): ## [BRANCH]taken=['Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y'][/BRANCH]
+41             return dict()
+42         signature_items = list(inspect.signature(getattr(cls, method)).parameters.items())[1:]
+43         params = defaultdict(str, {param_name: None for param_name, param_info in signature_items if param_name not in {'X', 'y', 'Y', 'Xt', 'yt'} and param_info.kind not in {param_info.VAR_POSITIONAL, param_info.VAR_KEYWORD}})
+44         substr = f'__metadata_request__{method}'
+45         for base_class in reversed(inspect.getmro(cls)):
+46             base_class_items = vars(base_class).copy().items()
+47             for attr, value in base_class_items:
+48                 if substr not in attr: ## [BRANCH]taken=[] [/BRANCH]
+49                     continue
+50                 for prop, alias in value.items():
+51                     if prop not in params and alias == UNUSED:
+52                         raise ValueError(f"Trying to remove parameter {prop} with UNUSED which doesn't exist.")
+53                     params[prop] = alias
+54         return {param: alias for param, alias in params.items() if alias is not UNUSED}
+55 
+56     def _get_metadata_request(self):
+57         if hasattr(self, '_metadata_request'): ## [BRANCH]taken=['N'][/BRANCH]
+58             requests = get_routing_for_object(self._metadata_request)
+59         else: ## [BRANCH]taken=['Y'][/BRANCH]
+60             requests = MetadataRequest(owner=self)
+61             for method in SIMPLE_METHODS:
+62                 setattr(requests, method, MethodMetadataRequest(owner=self, method=method, requests=self._get_class_level_metadata_request_values(method)))
+63         return requests
+64 
+[/ANSWER]

@@ -1,0 +1,185 @@
+Let's walk through this carefully.
+
+We are given this input:
+
+- `rv = cos(phi)**2`
+- `first = False`
+
+Inside `TR8`, we define an inner function `f` and call `bottom_up(rv, f)`.
+
+### 1. First part: Applying `bottom_up`
+
+`bottom_up` executes bottom-up:
+
+- Expression: `cos(phi)**2` → this is a `Pow`
+- Its `args` = `(cos(phi), 2)`
+
+`bottom_up` recurses into args:
+
+#### Arg1: `cos(phi)`
+
+- `cos(phi)` → args = `(phi,)`
+- `phi` → an atom (Symbol), args is None, atoms = False so returns `phi` unchanged.
+- Back to `cos(phi)`: args unchanged, so `rv` = `cos(phi)`, now apply `F` (that is `f`) to `cos(phi)`.
+
+##### `f(cos(phi))`:
+
+- Condition: is it a Mul or (Pow with base cos/sin and integer/positive condition)?  
+- `cos(phi)` is a `cos` function, not a Mul or Pow → return unchanged.
+
+So `cos(phi)` remains unchanged after `f`.
+
+#### Arg2: `2`
+
+- Atom, args None → return `2` unchanged.
+
+So after recursing into args of Pow, reconstructed `rv` = `cos(phi)**2`.
+
+Now apply `f` to `cos(phi)**2`.
+
+### 2. `f(cos(phi)**2)` with `first=False`
+
+Condition check:
+
+- `rv.is_Mul`? No, it's a Pow.
+- Check second part: `rv.is_Pow and rv.base.func in (cos,sin) and (rv.exp.is_integer or rv.base.is_positive)`  
+  - base: `cos(phi)` → `.func` is `cos` → yes  
+  - exp: `2` → is_integer → True  
+- So condition passes.
+
+Since `first=False` is given, skip the block for `first=True`.
+
+Now:
+
+```
+args = {cos: [], sin: [], None: []}
+for a in Mul.make_args(rv):
+```
+
+But `Mul.make_args(cos(phi)**2)` → since it is a Pow, not Mul → returns `(cos(phi)**2,)` (single argument).
+
+Now for `a = cos(phi)**2`:
+
+- `a.func in (cos, sin)`? No, it's `Pow`.
+- `elif a.is_Pow and a.exp.is_Integer and (a.exp > 0) and (a.base.func in (cos, sin))`:
+
+Check:
+
+- is_Pow → True
+- exp.is_Integer → True (exp=2)
+- exp > 0 → True
+- base.func in (cos, sin) → True
+So:
+
+`args[type(a.base)].extend([a.base.args[0]] * a.exp)`  
+base = cos(phi) → base.args[0] = phi  
+a.exp = 2 → extend with `[phi, phi]`
+
+So `args[cos] = [phi, phi]`.
+
+`s = args[sin] = []`, `c = args[cos] = [phi, phi]`.
+
+### 3. Check condition: `if not (c and s or len(c) > 1 or len(s) > 1): return rv`
+
+- c is truthy? list [phi, phi] non-empty → yes
+- s is [] → falsy
+- `c and s` → False
+- `len(c) > 1` → 2 > 1 → True  
+- So condition inside `not(...)` is False → don't return early.
+
+Proceed.
+
+`args = args[None] = []` (None key was empty list before, now we set args = that list).
+
+### 4. `n = min(len(c), len(s))` → min(2, 0) = 0, so skip loop.
+
+Next: `while len(c) > 1:` → len(c) = 2 > 1 → True.
+
+- `a1 = c.pop()` → phi (last), c = [phi]
+- `a2 = c.pop()` → phi (last), c = []
+- `args.append((cos(a1 + a2) + cos(a1 - a2)) / 2)` → (cos(2*phi) + cos(0)) / 2 = (cos(2*phi) + 1)/2
+
+Now c is empty, skip `if c:`.
+
+`s` empty, skip while and `if s:`.
+
+Now: `return TR8(expand_mul(Mul(*args)))`
+
+`args` currently: [(cos(2*phi) + 1)/2].
+
+`Mul(*args)` = (cos(2*phi) + 1)/2 (single argument).
+
+`expand_mul` of that → (cos(2*phi) + 1)/2. No change: basically 1/2 + cos(2*phi)/2.
+
+Then call `TR8` recursively with `first=True` (default) on this new expression.
+
+## 5. TR8 first=True on new expression
+
+Expression: `(cos(2*phi) + 1)/2` → this is `Mul(1/2, (cos(2*phi) + 1))`.
+
+- First, `f` with first=True → get `n, d = rv.as_numer_denom()` → numerator: cos(2*phi) + 1, denominator: 2
+
+- Call `TR8(n, first=False)`:
+  - n = cos(2*phi) + 1 (Add)
+    bottom_up will go into args: cos(2*phi), 1
+      - cos(2*phi): Pow? No, cos function, doesn't have base func cos/sin with int exponent — actually cos(2*phi): func is cos, args=(2*phi,)
+        In `f`: is_Mul? No. is_Pow? No → return unchanged.
+        Similarly for 1 → unchanged. So n unchanged.
+
+- `TR8(d, first=False)` → d=2 unchanged.
+
+Newn == n, newd == d → skip if block. Return rv = (cos(2*phi) + 1)/2.
+
+Apply `f` to this: condition check: is_Mul? Yes. first=True? APparently we are in the initial TR8 call with first=True inside recursion, not `first=False`.
+
+Wait: Actually recursion goes like this: original call first=False → after bottom_up, within `f` for Pow, we return TR8(new_expr) with default first=True.
+
+So new TR8 call with first=True will call bottom_up(rv, f), f with first=True.
+
+In that bottom_up: first recurse into args of Mul(1/2, (cos(2*phi)+1)):
+- 1/2: atom? Rational is atom, args None? Actually Rational has args () — empty tuple. args is not None but empty → atoms False so skip F. returns 1/2.
+
+- (cos(2*phi)+1): Add: args = (cos(2*phi), 1) — recurse:
+
+    - cos(2*phi): function cos, args=(2*phi,) recurse:
+        - 2*phi: Mul, args=(2, phi) → recurse:
+            - 2: atom → unchanged
+            - phi: atom → unchanged
+            args unchanged → rv=2*phi, apply f: is_Mul? 2*phi: yes; first=True? But we got here by recursion inside bottom_up, but f was called with first parameter captured from closure. In this new TR8 call, first=True.  
+            So in this f: first=True, get n,d of 2*phi: n=2*phi, d=1, TR8(n, first=False), TR8(d, first=False).  
+            TR8(2*phi, first=False): bottom_up → to Mul(2, phi): f: condition is_Mul: yes → first=False, so go to args collecting: cos:[], sin:[], None:[] ; Mul.make_args(2*phi) → (2, phi) → both go to None list. c and s empty → condition `not (c and s or len(c)>1 or len(s)>1)` → True (since all False) → return rv unchanged.  
+            So TR8(2*phi, first=False) → same. So newn = same, newd same, skip gcd_terms. Return rv=2*phi.
+
+        Apply F to 2*phi done, back to cos(): args unchanged → rv=cos(2*phi), apply f: first=True → n=cos(2*phi), d=1; TR8(n, first=False):
+            bottom_up cos(2*phi): recurse to 2*phi → we just did, unchanged. Apply f to cos(2*phi): first=False: condition: is_Mul? No; is_Pow? No → return unchanged. So newn unchanged, etc., so return cos(2*phi).  
+
+    - 1: atom? Integer 1 has args=() empty, atoms False so return unchanged.
+
+So Add unchanged after bottom_up recursion → apply f to (cos(2*phi)+1): is_Mul? No; is_Pow? No → return unchanged.
+
+Back to Mul: args unchanged → rv=(cos(2*phi)+1)/2, apply f: first=True:
+- n,d: as before: n=cos(2*phi)+1, d=2, TR8(n, first=False): unchanged; TR8(d, first=False): unchanged; so skip block → return same.
+
+So final: (cos(2*phi)+1)/2.
+
+That expression in expanded form is exactly `(1 + cos(2*phi))/2`.
+
+### 6. Final Output
+
+Given the input `"cos(phi)**2"` and `first=False`, TR8 should rewrite using double angle identity.
+
+Indeed cos(phi)**2 = (1 + cos(2*phi))/2.
+
+So final result: `(cos(2*phi) + 1)/2`.
+
+Since all prior transformation points to that matching known identity.
+
+---
+
+[OUTPUT]
+```
+{
+    "output": "(cos(2*phi) + 1)/2"
+}
+```
+[/OUTPUT]

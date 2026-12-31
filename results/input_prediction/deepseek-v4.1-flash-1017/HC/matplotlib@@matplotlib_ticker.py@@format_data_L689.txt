@@ -1,0 +1,113 @@
+We need to reverse-engineer the parameters for `format_data` so that the output is `"1.1e-1"`.
+
+The `format_data` method:
+
+1. Computes `e = math.floor(math.log10(abs(value)))`.
+2. Computes `s = round(value / 10 ** e, 10)`.
+3. Formats `s` with `"%d"` if `s % 1 == 0` else `"%1.10g"`.
+4. If `e == 0`, returns just significand; else:
+   - formats exponent with `"%d"`.
+   - If `_useMathText` or `_usetex` is True: output goes `10^{...}` style.
+   - Otherwise: output format is `{significand}e{exponent}`.
+
+The output `"1.1e-1"` matches plain `e` notation, not mathtext, and not LaTeX.
+
+For output to be `"1.1e-1"`:
+
+- That means significand formatted was `"1.1"`, exponent was `"-1"`.
+- Significand `s` must be in decimal (not integer?), `"1.1"` means `s = 1.1` → indeed `%1.10g` yields `"1.1"`.
+- If we have e = -1:
+  - `10^e = 0.1`.
+  - `s = value / 0.1 = value * 10`.
+  - If `s = 1.1` → `value = 0.11`.
+  - Check log10(0.11) = -0.958607..., floor = -1 → e = -1 correct.
+  - s = round(0.11 / 0.1, 10) = round(1.1, 10) = 1.1.
+  - s % 1 = 1.1 % 1 = 0.1 ≠ 0 → uses `%1.10g` formatting → produces "1.1".
+  - e = -1, formatting "%d" gives "-1".
+  - No useMathText, no usetex → returns "1.1e-1". Works.
+
+Now check possible other settings:
+
+- `_useLocale`: for output to be `"1.1e-1"`, no special locale comma stuff or Unicode minus (there's a minus in exponent though - could be Unicode?). But locale.format_string wouldn't change much if vanilla C locale, or else could insert comma? Doesn't matter, we can pick that `_useLocale = False` for simplicity. That ensures the number formatting path is just `fmt % arg`.
+
+- `_useMathText` must be False, else mathtext output.
+
+- `_usetex` must be False, else would change output.
+
+- Other attributes don't affect output if we simulate with basic settings. But they are part of `self` structure and must be included with plausible defaults.
+
+The `_format_maybe_minus_and_locale`:
+
+```
+if self._useLocale:
+    if self._useMathText: ...
+    else: return locale.format_string(fmt, (arg,), True) via fix_minus
+else:
+    return fmt % arg
+```
+
+With our choice `_useLocale = False`: returns `fmt % arg`.
+
+So for significand:
+
+- fmt = "%1.10g", arg = 1.1 → "%1.10g" % 1.1 → "1.1".
+
+For exponent:
+
+- fmt="%d", arg=-1 → "-1".
+
+If `_useLocale=True` then locale.format_string("%1.10g", (1.1,), True)?
+Actually grouping=True would insert comma for thousands place but 1.1 has none, so same string. But doesn't matter; can leave `_useLocale` False probably from defaults. But rcParams might set? Let’s just set known value that doesn’t change to True. Might as well set `_useLocale` = False.
+
+Now the rest of `self` attributes:
+
+- `_offset_threshold`: Not used in format_data. Can put rc default. Might be 4 from matplotlib defaults? But irrelevant, we can leave as None or default int. But structure demands a value. Without context, we guess `4`.
+
+- `offset`: Not used in format_data. Could be 0. We can use 0.
+
+- `_useOffset`: Not used. Could be False.
+
+- `orderOfMagnitude`: Not used, could be 0.
+
+- `format`: Not used, empty string.
+
+- `_scientific`: Not used, can be True (default).
+
+- `_powerlimits`: Not used, can be default (-5,6) but maybe use something like (-5,6).
+
+- `_usetex` = False
+- `_useMathText` = False
+- `_useLocale` = False.
+
+`value` = 0.11.
+
+No kwargs.
+
+We must match example structure exactly: attribute names with underscores etc.
+
+---
+
+Final:
+
+[INPUT]
+```
+{
+    "self": {
+        "_offset_threshold": 4,
+        "offset": 0,
+        "_useOffset": false,
+        "_usetex": false,
+        "_useMathText": false,
+        "orderOfMagnitude": 0,
+        "format": "",
+        "_scientific": true,
+        "_powerlimits": [-5, 6],
+        "_useLocale": false
+    },
+    "args": {
+        "value": 0.11
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

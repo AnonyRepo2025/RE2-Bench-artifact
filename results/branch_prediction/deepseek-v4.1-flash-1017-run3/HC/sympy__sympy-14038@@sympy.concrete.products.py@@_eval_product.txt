@@ -1,0 +1,477 @@
+[THOUGHT]
+We need to trace `_eval_product(term="1 + n**(-2/3)", limits=(k=1, a=1, n=oo))`.
+
+Line 31: `if k not in term.free_symbols` — here k = 1 and term contains `n`, not `1`. But `k` is `1`? Actually limits are `(k, a, n)` = `(1, 1, oo)`. Wait, the input says limits: ["1","oo"], so (k, a, n) = ? Let's parse: `(k, a, n) = limits` means k=1, a=oo? That doesn't fit. Actually in SymPy Product, limits is (k, a, n) where a is lower, n is upper. The input is a list ["1","oo"], so maybe it's (k, a, n) = (something, 1, oo)? But they gave args: term and limits as a list of two items? Wait input says limits: ["1","oo"] — that's two items, but code expects three: (k, a, n) = limits. That would raise error. Possibly the actual tuple is (k, 1, oo) but k is not given? That seems off, but this is a symbolic trace, not actual execution. We must assume limits is a 3-tuple: (k, a, n). But the input gives only two? Let's check: In the example, they gave `limits` as `["1","oo"]` which is two elements. That suggests limits here might be (k, a, n) = (some variable, 1, oo)? But they omitted k? Actually perhaps k is implied to be `n`? No. Wait term is "1 + n**(-2/3)", so free symbols = {n}. k must be a symbol. Possibly limits is (k, 1, oo) where k is a symbol but not given? The input is probably incomplete but we must proceed.
+
+Maybe limits is (n, 1, oo)? That would make k = n, a = 1, n = oo. But then n appears twice (as k and as upper limit). That's inconsistent. In typical usage, product(term, (n, 1, oo)) means k=n, a=1, n=oo. So limits = (n, 1, oo). The input says limits: ["1","oo"] but that's only a and n? That's weird. Let's assume the intended limits is (n, 1, oo) since term has n. So k = n, a = 1, n = oo.
+
+Then line 31: `if k not in term.free_symbols` — k = n, term.free_symbols = {n}. So n is in free_symbols → condition False → branch N.
+
+Line 36: `if a == n` — a=1, n=oo. 1 == oo is False → branch N.
+
+Line 39: `if term.has(KroneckerDelta) and _has_simple_delta(...)` — term is "1 + n**(-2/3)", no KroneckerDelta → False → N.
+
+Line 43: `if dif.is_Integer` — dif = n - a = oo - 1 = oo. oo.is_Integer is False → N.
+
+Line 46: `elif term.is_polynomial(k)` — term = 1 + n**(-2/3). Is this polynomial in k=n? n**(-2/3) has exponent -2/3, not nonnegative integer, so not polynomial → False → N.
+
+Line 65: `elif term.is_Add` — term is Add(1, n**(-2/3)) → True → Y.
+
+Line 66: factored = factor_terms(term, fraction=True). For 1 + n**(-2/3), factor_terms might do nothing? It might factor as (n**(2/3) + 1)/n**(2/3)? Possibly. But we need to check if factored.is_Mul. Let's assume factor_terms doesn't change it to Mul (since it's an Add with no common factor beyond 1). Actually n**(-2/3) is 1/n**(2/3). So term = 1 + 1/n**(2/3) = (n**(2/3) + 1)/n**(2/3). That is a Mul: (n**(2/3)+1) * n**(-2/3). So factored.is_Mul would be True? factor_terms with fraction=True might indeed convert to Mul. But we need to trace: after factor_terms, is factored.is_Mul True? Likely yes, because it's a fraction. So line 67 `if factored.is_Mul:` → Y.
+
+Then line 68: return self._eval_product(factored, (k, a, n)). That's a recursive call. But the branch annotation only counts encounters in this execution path? The problem says "For each time that branch point is encountered during execution". This includes recursive calls? The given code snippet is only this method. We need to trace all branch points encountered, including in recursive calls? Yes, because the method is called again with new term. So we must trace the whole execution tree.
+
+So we need to simulate: call _eval_product(term="1 + n**(-2/3)", limits=(n,1,oo)). We got to line 68, calling _eval_product(factored, (n,1,oo)) where factored = (n**(2/3)+1)*n**(-2/3). Now trace that call.
+
+New term = (n**(2/3)+1)*n**(-2/3). Limits (n,1,oo).
+
+Line 31: k not in term.free_symbols? term has n, k=n, so n in free_symbols → False → N.
+
+Line 36: a==n? 1==oo False → N.
+
+Line 39: term.has(KroneckerDelta)? No → N.
+
+Line 43: dif.is_Integer? dif=oo, False → N.
+
+Line 46: term.is_polynomial(k)? term = (n**(2/3)+1)*n**(-2/3) = 1 + n**(-2/3). Not polynomial → N.
+
+Line 65: term.is_Add? No, it's a Mul → N.
+
+Line 70: elif term.is_Mul → Y.
+
+Line 71: exclude, include = [], [].
+
+Line 73: for t in term.args: term.args = (n**(-2/3), n**(2/3)+1) or similar. For each t, call self._eval_product(t, (k,a,n)).
+
+First t = n**(-2/3). Call _eval_product(n**(-2/3), (n,1,oo)).
+
+Trace this subcall:
+
+Line 31: k not in term.free_symbols? term=n**(-2/3), free_symbols={n}, k=n → False → N.
+Line 36: a==n? 1==oo False → N.
+Line 39: no delta → N.
+Line 43: dif.is_Integer? oo.is_Integer False → N.
+Line 46: term.is_polynomial(k)? n**(-2/3) is not polynomial (exponent -2/3) → N.
+Line 65: term.is_Add? No → N.
+Line 70: term.is_Mul? No, it's Pow → N.
+Line 89: elif term.is_Pow → Y.
+
+Line 90: if not term.base.has(k): term.base = n, k=n, so has(k) True → not True = False → N.
+Line 94: elif not term.exp.has(k): term.exp = -2/3, does it have n? No, -2/3 is Rational, no n. So not has(k) = True → Y.
+
+Line 95: p = self._eval_product(term.base, (k,a,n)) → _eval_product(n, (n,1,oo)).
+
+Subcall _eval_product(n, (n,1,oo)):
+
+Line 31: k not in term.free_symbols? term=n, free_symbols={n}, k=n → False → N.
+Line 36: a==n? 1==oo False → N.
+Line 39: no delta → N.
+Line 43: dif.is_Integer? oo False → N.
+Line 46: term.is_polynomial(k)? n is polynomial in n? Yes, degree 1 → True → Y.
+
+Line 47: poly = term.as_poly(k) → Poly(n, n).
+Line 49: A = B = Q = S.One.
+Line 51: all_roots = roots(poly) → roots of n=0 → {0:1}.
+Line 53: M=0.
+Line 54: for r,m in all_roots.items(): r=0, m=1.
+Line 55: M+=1 → M=1.
+Line 56: A *= RisingFactorial(a-r, n-a+1)**m → a=1, r=0, n=oo. RisingFactorial(1, oo) = oo? Actually RisingFactorial(a, n) = gamma(a+n)/gamma(a). For n=oo, it's oo. So A *= oo**1 = oo.
+Line 57: Q *= (n-r)**m → n=oo? Wait n is the upper limit oo, r=0, so (oo-0)**1 = oo. Q=oo.
+
+Line 59: if M < poly.degree(): poly.degree()=1, M=1, 1<1 False → N.
+
+Line 63: return poly.LC()**(n-a+1) * A * B. poly.LC()=1. n-a+1 = oo-1+1 = oo. 1**oo = 1 (or nan?). A=oo, B=1. So returns oo? Possibly a symbolic oo. But we don't care about value, just branch outcomes. So subcall returns something (maybe oo).
+
+Back to _eval_product(n**(-2/3), ...) at line 97: `if p is not None:` p is the result from _eval_product(n,...) which is not None (it's oo or something). So True → Y. Then return p**term.exp = (something)**(-2/3).
+
+So subcall n**(-2/3) returned a value (not None).
+
+Back to _eval_product((n**(2/3)+1)*n**(-2/3), ...) line 76: `if p is not None:` for t=n**(-2/3), p is not None → Y. So exclude.append(p).
+
+Next t = n**(2/3)+1. Call _eval_product(n**(2/3)+1, (n,1,oo)).
+
+Trace this subcall:
+
+Line 31: k not in term.free_symbols? term=1+n**(2/3), free_symbols={n}, k=n → False → N.
+Line 36: a==n? 1==oo False → N.
+Line 39: no delta → N.
+Line 43: dif.is_Integer? oo False → N.
+Line 46: term.is_polynomial(k)? 1+n**(2/3) not polynomial → N.
+Line 65: term.is_Add → Y.
+
+Line 66: factored = factor_terms(term, fraction=True). term = 1 + n**(2/3). factor_terms might keep it as Add? Actually it's already a sum with no common factor. But with fraction=True, it might not change. So factored = 1 + n**(2/3). is_Mul? No, it's Add. So line 67: `if factored.is_Mul:` → False → N.
+
+Then no return from this branch, so falls through to end of method? Actually after line 68, there's no else, so it continues? Wait, the code structure: after line 65 elif term.is_Add: block, if factored.is_Mul is True, it returns. If False, it does nothing (no else), so execution falls out of the if-elif chain and reaches end of method, implicitly returning None. So subcall returns None.
+
+Back to _eval_product((n**(2/3)+1)*n**(-2/3), ...) line 76: for t=n**(2/3)+1, p = None. So line 76 `if p is not None:` → False → N. Line 78 else: → Y. include.append(t).
+
+So after loop, exclude=[p1], include=[n**(2/3)+1].
+
+Line 81: `if not exclude:` exclude is non-empty → False → N.
+Line 83: else: → Y.
+Line 84: arg = term._new_rawargs(*include) → arg = n**(2/3)+1.
+Line 85: A = Mul(*exclude) → A = p1.
+Line 86: B = self.func(arg, (k,a,n)).doit() → Product(n**(2/3)+1, (n,1,oo)).doit(). This will call _eval_product again? Actually .doit() might call _eval_product. But we are already inside _eval_product for that term? This is a new Product object, calling doit() which will call _eval_product on arg with same limits. So another recursive call: _eval_product(n**(2/3)+1, (n,1,oo)). We already traced that subcall above: it returned None (because factored.is_Mul was False). So B = that Product object? Actually .doit() returns the evaluated product. Since _eval_product returned None, the Product.doit() likely returns the Product itself unevaluated? Or maybe it returns something else. But we don't need the value, just branch outcomes. However, this call to _eval_product(n**(2/3)+1, ...) will again encounter branch points. We already counted one such call earlier (when t=n**(2/3)+1 in the loop). Now we have another call to _eval_product with same term. So we need to count those branch outcomes again.
+
+So in this second call to _eval_product(n**(2/3)+1, (n,1,oo)):
+
+Line 31: N
+Line 36: N
+Line 39: N
+Line 43: N
+Line 46: N
+Line 65: Y
+Line 67: factored.is_Mul? Again False → N.
+
+Then returns None. So B = Product(n**(2/3)+1, (n,1,oo))? Actually .doit() on Product calls _eval_product, gets None, then returns the Product itself? In SymPy, if _eval_product returns None, Product.doit() might return the Product unevaluated. So B is a Product object.
+
+Line 87: return A * B.
+
+So the overall execution tree has many branch encounters. We must list them in order of execution.
+
+Let's reconstruct the order of branch evaluations:
+
+Initial call: _eval_product(1 + n**(-2/3), (n,1,oo))
+- Line 31: N
+- Line 36: N
+- Line 39: N
+- Line 43: N
+- Line 46: N
+- Line 65: Y
+- Line 67: Y (factored.is_Mul True)
+- Then line 68: recursive call _eval_product(factored, (n,1,oo)) where factored = (n**(2/3)+1)*n**(-2/3).
+
+Call 2: _eval_product((n**(2/3)+1)*n**(-2/3), (n,1,oo))
+- Line 31: N
+- Line 36: N
+- Line 39: N
+- Line 43: N
+- Line 46: N
+- Line 65: N (is_Add False)
+- Line 70: Y (is_Mul True)
+- Line 73: loop over args: first arg n**(-2/3)
+  - Call 3: _eval_product(n**(-2/3), (n,1,oo))
+    - Line 31: N
+    - Line 36: N
+    - Line 39: N
+    - Line 43: N
+    - Line 46: N
+    - Line 65: N
+    - Line 70: N
+    - Line 89: Y (is_Pow)
+    - Line 90: N (base has k)
+    - Line 94: Y (exp not has k)
+    - Line 95: recursive call _eval_product(n, (n,1,oo))
+      - Call 4: _eval_product(n, (n,1,oo))
+        - Line 31: N
+        - Line 36: N
+        - Line 39: N
+        - Line 43: N
+        - Line 46: Y (is_polynomial)
+        - Line 59: N (M < degree False)
+        - (no other branches in this path)
+    - Back to Call 3 line 97: p is not None? p from Call 4 is oo, not None → Y
+    - (no else)
+  - Back to Call 2 line 76: p is not None? p from Call 3 is not None → Y
+  - Next arg: n**(2/3)+1
+  - Call 5: _eval_product(n**(2/3)+1, (n,1,oo))
+    - Line 31: N
+    - Line 36: N
+    - Line 39: N
+    - Line 43: N
+    - Line 46: N
+    - Line 65: Y (is_Add)
+    - Line 67: N (factored.is_Mul False)
+    - (returns None)
+  - Back to Call 2 line 76: p is None? p from Call 5 is None → N
+  - Line 78: else → Y
+- After loop: exclude non-empty.
+- Line 81: not exclude? False → N
+- Line 83: else → Y
+- Line 86: B = self.func(arg, (k,a,n)).doit() → this calls _eval_product(n**(2/3)+1, (n,1,oo)) again.
+  - Call 6: _eval_product(n**(2/3)+1, (n,1,oo))
+    - Line 31: N
+    - Line 36: N
+    - Line 39: N
+    - Line 43: N
+    - Line 46: N
+    - Line 65: Y
+    - Line 67: N
+    - (returns None)
+- (no more branches in Call 2)
+
+So total branch encounters in order:
+
+1. Line 31: N
+2. Line 36: N
+3. Line 39: N
+4. Line 43: N
+5. Line 46: N
+6. Line 65: Y
+7. Line 67: Y
+8. Line 31: N (Call 2)
+9. Line 36: N
+10. Line 39: N
+11. Line 43: N
+12. Line 46: N
+13. Line 65: N
+14. Line 70: Y
+15. Line 31: N (Call 3)
+16. Line 36: N
+17. Line 39: N
+18. Line 43: N
+19. Line 46: N
+20. Line 65: N
+21. Line 70: N
+22. Line 89: Y
+23. Line 90: N
+24. Line 94: Y
+25. Line 31: N (Call 4)
+26. Line 36: N
+27. Line 39: N
+28. Line 43: N
+29. Line 46: Y
+30. Line 59: N
+31. Line 97: Y (Call 3)
+32. Line 76: Y (Call 2, first arg)
+33. Line 31: N (Call 5)
+34. Line 36: N
+35. Line 39: N
+36. Line 43: N
+37. Line 46: N
+38. Line 65: Y
+39. Line 67: N
+40. Line 76: N (Call 2, second arg)
+41. Line 78: Y (Call 2)
+42. Line 81: N (Call 2)
+43. Line 83: Y (Call 2)
+44. Line 31: N (Call 6)
+45. Line 36: N
+46. Line 39: N
+47. Line 43: N
+48. Line 46: N
+49. Line 65: Y
+50. Line 67: N
+
+Now we need to map these to the branch markers in the code. The code has branch markers at:
+
+- Line 31: if k not in term.free_symbols
+- Line 36: if a == n
+- Line 39: if term.has(KroneckerDelta) and _has_simple_delta(...)
+- Line 43: if dif.is_Integer
+- Line 46: elif term.is_polynomial(k)
+- Line 59: if M < poly.degree()
+- Line 65: elif term.is_Add
+- Line 67: if factored.is_Mul
+- Line 70: elif term.is_Mul
+- Line 76: if p is not None
+- Line 78: else (of line 76)
+- Line 81: if not exclude
+- Line 83: else (of line 81)
+- Line 89: elif term.is_Pow
+- Line 90: if not term.base.has(k)
+- Line 94: elif not term.exp.has(k)
+- Line 97: if p is not None (inside is_Pow)
+- Line 100: elif isinstance(term, Product)
+- Line 105: else (of line 100? Actually line 100-105 is elif isinstance(term, Product): evaluated = term.doit(); f = self._eval_product(evaluated, limits); if f is None: return ... else: return f. So line 103 is if f is None, line 105 is else. But branch markers: line 100 is the elif condition? The marker is on line 100: `elif isinstance(term, Product): ## [BRANCH]taken=??[/BRANCH]`. So that's a branch point. Also line 103: `if f is None:` but no marker? Actually the code shows line 103: `if f is None:` without a marker? Let's check original: line 103 is `if f is None:` no marker? The annotation is only on lines with `## [BRANCH]taken=??[/BRANCH]`. Looking at the provided code: 
+Line 100: `elif isinstance(term, Product): ## [BRANCH]taken=??[/BRANCH]`
+Line 103: `if f is None:` no marker.
+Line 105: `else: ## [BRANCH]taken=??[/BRANCH]` yes, else has marker.
+So we need to consider line 100 branch and line 105 branch.
+
+But in our trace, we never hit line 100 because term is never a Product instance (it's always Expr). So line 100 branch is encountered only if we reach that elif in the chain. In our traces, after line 89-97, we never fall through to line 100 because line 89 elif term.is_Pow was taken in Call 3, and in other calls we had earlier elif taken, so we never reached line 100. So line 100 branch is never encountered? Actually the if-elif chain: if term.is_Add is True, we don't check further elifs. If term.is_Mul is True, we don't check further. So line 100 is only checked if all previous elifs are False. In our traces, did we ever reach line 100? Let's see: For Call 1: line 65 is True, so we skip line 70, 89, 100. For Call 2: line 65 False, line 70 True, so skip line 89, 100. For Call 3: line 65 False, line 70 False, line 89 True, so skip line 100. For Call 4: line 46 True, so skip line 65,70,89,100. For Call 5: line 65 True, skip later. For Call 6: line 65 True, skip later. So line 100 is never evaluated. So no branch outcome for line 100. Similarly line 105 is only reached if line 100 is taken (isinstance Product True) and then f is not None? Actually line 105 else is for if f is None. But we never enter line 100, so line 105 never reached.
+
+So we only need to fill branch markers for lines that are actually encountered.
+
+Now we must assign the sequence of Y/N to each branch marker in the order they appear in the code, but the problem says: "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken, Append 'N' if not." And "Replace ?? with a list". So for each branch marker (each `??`), we need to provide a list of outcomes for each time that branch point is encountered during execution.
+
+So we need to group the outcomes by branch line.
+
+Let's list the branch lines and their outcomes in order of encounter:
+
+Line 31: encountered in Call 1 (N), Call 2 (N), Call 3 (N), Call 4 (N), Call 5 (N), Call 6 (N). So 6 times, all N. So list = ['N','N','N','N','N','N'].
+
+Line 36: Call 1 (N), Call 2 (N), Call 3 (N), Call 4 (N), Call 5 (N), Call 6 (N). 6 times, all N.
+
+Line 39: Call 1 (N), Call 2 (N), Call 3 (N), Call 4 (N), Call 5 (N), Call 6 (N). 6 times, all N.
+
+Line 43: Call 1 (N), Call 2 (N), Call 3 (N), Call 4 (N), Call 5 (N), Call 6 (N). 6 times, all N.
+
+Line 46: Call 1 (N), Call 2 (N), Call 3 (N), Call 4 (Y), Call 5 (N), Call 6 (N). So list: ['N','N','N','Y','N','N'].
+
+Line 59: only encountered in Call 4: N. So list = ['N'].
+
+Line 65: Call 1 (Y), Call 2 (N), Call 3 (N), Call 4 (not reached because line 46 taken? Actually in Call 4, line 46 was True, so line 65 is not evaluated. So line 65 only encountered in Call 1,2,3,5,6. Let's list: Call 1: Y, Call 2: N, Call 3: N, Call 5: Y, Call 6: Y. So order: Y, N, N, Y, Y. Wait check order: Call 1, then Call 2, then Call 3, then Call 5, then Call 6. So list = ['Y','N','N','Y','Y'].
+
+Line 67: encountered in Call 1 (Y), Call 5 (N), Call 6 (N). Also in Call 2? No, Call 2 line 65 was N, so didn't reach line 67. Call 3 line 65 N, line 70 Y, so didn't reach line 67. Call 4 didn't reach line 65. So only Call 1,5,6. So list = ['Y','N','N'].
+
+Line 70: encountered in Call 2 (Y), Call 3 (N). Also in Call 1? No, line 65 Y so skip. Call 4? line 46 Y so skip. Call 5,6? line 65 Y so skip. So list = ['Y','N'].
+
+Line 76: encountered in Call 2 for first arg (Y), second arg (N). Also in Call 3? line 97 is different branch. Line 76 is only inside is_Mul block. So only in Call 2. So list = ['Y','N'].
+
+Line 78: encountered in Call 2 for second arg (Y). So list = ['Y'].
+
+Line 81: encountered in Call 2 (N). So list = ['N'].
+
+Line 83: encountered in Call 2 (Y). So list = ['Y'].
+
+Line 89: encountered in Call 3 (Y). So list = ['Y'].
+
+Line 90: encountered in Call 3 (N). So list = ['N'].
+
+Line 94: encountered in Call 3 (Y). So list = ['Y'].
+
+Line 97: encountered in Call 3 (Y). So list = ['Y'].
+
+Line 100: never encountered, so list = []? But the instruction says replace ?? with a list. If a branch is never encountered, we should put empty list? The example had only one branch point and it was encountered. The instruction: "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken. Append 'N' if not." If never encountered, the list is empty. So we put [].
+
+Line 105: never encountered, list = [].
+
+Now we need to fill the code with these lists.
+
+Let's verify order of line 65: Call 1 (Y), Call 2 (N), Call 3 (N), Call 5 (Y), Call 6 (Y). Yes.
+
+Line 67: Call 1 (Y), Call 5 (N), Call 6 (N). Yes.
+
+Line 70: Call 2 (Y), Call 3 (N). Yes.
+
+Line 76: Call 2 first arg (Y), second arg (N). Yes.
+
+Line 78: Call 2 second arg (Y). Yes.
+
+Line 81: Call 2 (N). Yes.
+
+Line 83: Call 2 (Y). Yes.
+
+Line 89: Call 3 (Y). Yes.
+
+Line 90: Call 3 (N). Yes.
+
+Line 94: Call 3 (Y). Yes.
+
+Line 97: Call 3 (Y). Yes.
+
+Now we need to check if any branch point is encountered in a different order? The order of evaluation is depth-first. Our list matches the sequence of encounters per line.
+
+Now we can fill the code.
+
+Note: The code has line 100 with branch marker and line 105 with branch marker. We'll put [] for them.
+
+Also line 31,36,39,43,46 have multiple encounters.
+
+Let's write the answer. Ensure we don't change line numbers.
+
+We'll produce the annotated code.
+
+One more check: In Call 4, line 46 was Y, then line 59 N, then returns. So line 65 not evaluated. Good.
+
+In Call 3, line 89 Y, line 90 N, line 94 Y, line 97 Y. Good.
+
+Now final answer.[ANSWER]
+1 from __future__ import print_function, division
+2 from sympy.tensor.indexed import Idx
+3 from sympy.core.mul import Mul
+4 from sympy.core.singleton import S
+5 from sympy.core.symbol import symbols
+6 from sympy.concrete.expr_with_intlimits import ExprWithIntLimits
+7 from sympy.core.exprtools import factor_terms
+8 from sympy.functions.elementary.exponential import exp, log
+9 from sympy.polys import quo, roots
+10 from sympy.simplify import powsimp
+11 from sympy.core.compatibility import range
+12 from sympy.concrete.summations import Sum
+13 from sympy.concrete.delta import deltaproduct, _has_simple_delta
+14 from sympy.concrete.summations import summation
+15 from sympy.functions import KroneckerDelta, RisingFactorial
+16 from sympy.simplify.simplify import product_simplify
+17 from sympy.concrete.summations import Sum
+18 
+19 
+20 
+21 class Product(ExprWithIntLimits):
+22     __slots__ = ['is_commutative']
+23     function = term
+24     def _eval_product(self, term, limits):
+25         from sympy.concrete.delta import deltaproduct, _has_simple_delta
+26         from sympy.concrete.summations import summation
+27         from sympy.functions import KroneckerDelta, RisingFactorial
+28 
+29         (k, a, n) = limits
+30 
+31         if k not in term.free_symbols: ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+32             if (term - 1).is_zero:
+33                 return S.One
+34             return term**(n - a + 1)
+35 
+36         if a == n: ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+37             return term.subs(k, a)
+38 
+39         if term.has(KroneckerDelta) and _has_simple_delta(term, limits[0]): ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+40             return deltaproduct(term, limits)
+41 
+42         dif = n - a
+43         if dif.is_Integer: ## [BRANCH]taken=['N', 'N', 'N', 'N', 'N', 'N'][/BRANCH]
+44             return Mul(*[term.subs(k, a + i) for i in range(dif + 1)])
+45 
+46         elif term.is_polynomial(k): ## [BRANCH]taken=['N', 'N', 'N', 'Y', 'N', 'N'][/BRANCH]
+47             poly = term.as_poly(k)
+48 
+49             A = B = Q = S.One
+50 
+51             all_roots = roots(poly)
+52 
+53             M = 0
+54             for r, m in all_roots.items():
+55                 M += m
+56                 A *= RisingFactorial(a - r, n - a + 1)**m
+57                 Q *= (n - r)**m
+58 
+59             if M < poly.degree(): ## [BRANCH]taken=['N'][/BRANCH]
+60                 arg = quo(poly, Q.as_poly(k))
+61                 B = self.func(arg, (k, a, n)).doit()
+62 
+63             return poly.LC()**(n - a + 1) * A * B
+64 
+65         elif term.is_Add: ## [BRANCH]taken=['Y', 'N', 'N', 'Y', 'Y'][/BRANCH]
+66             factored = factor_terms(term, fraction=True)
+67             if factored.is_Mul: ## [BRANCH]taken=['Y', 'N', 'N'][/BRANCH]
+68                 return self._eval_product(factored, (k, a, n))
+69 
+70         elif term.is_Mul: ## [BRANCH]taken=['Y', 'N'][/BRANCH]
+71             exclude, include = [], []
+72 
+73             for t in term.args:
+74                 p = self._eval_product(t, (k, a, n))
+75 
+76                 if p is not None: ## [BRANCH]taken=['Y', 'N'][/BRANCH]
+77                     exclude.append(p)
+78                 else: ## [BRANCH]taken=['Y'][/BRANCH]
+79                     include.append(t)
+80 
+81             if not exclude: ## [BRANCH]taken=['N'][/BRANCH]
+82                 return None
+83             else: ## [BRANCH]taken=['Y'][/BRANCH]
+84                 arg = term._new_rawargs(*include)
+85                 A = Mul(*exclude)
+86                 B = self.func(arg, (k, a, n)).doit()
+87                 return A * B
+88 
+89         elif term.is_Pow: ## [BRANCH]taken=['Y'][/BRANCH]
+90             if not term.base.has(k): ## [BRANCH]taken=['N'][/BRANCH]
+91                 s = summation(term.exp, (k, a, n))
+92 
+93                 return term.base**s
+94             elif not term.exp.has(k): ## [BRANCH]taken=['Y'][/BRANCH]
+95                 p = self._eval_product(term.base, (k, a, n))
+96 
+97                 if p is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+98                     return p**term.exp
+99 
+100         elif isinstance(term, Product): ## [BRANCH]taken=[][/BRANCH]
+101             evaluated = term.doit()
+102             f = self._eval_product(evaluated, limits)
+103             if f is None:
+104                 return self.func(evaluated, limits)
+105             else: ## [BRANCH]taken=[][/BRANCH]
+106                 return f
+[/ANSWER]

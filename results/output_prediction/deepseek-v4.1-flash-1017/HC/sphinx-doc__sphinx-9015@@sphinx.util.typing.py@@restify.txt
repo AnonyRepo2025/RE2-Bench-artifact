@@ -1,0 +1,78 @@
+Let’s step through the function logic.
+
+1. Input: `cls` is a class-like object with `__module__ = "tests.test_util_typing"` and `__doc__ = null`.
+
+2. First check: `cls is None or cls is NoneType` → No, it's a class.
+
+3. `cls is Ellipsis` → No.
+
+4. `cls in INVALID_BUILTIN_CLASSES` → This is a dict with keys Struct and TracebackType, our class isn’t one of them.
+
+5. `inspect.isNewType(cls)` → This is called from imported `isNewType`.
+   - `safe_getattr(cls, '__module__', None)` gives `"tests.test_util_typing"`.
+   - `safe_getattr(cls, '__qualname__', None)` → Not in input, but may default to None unless in class's `__dict__`.
+   - Since `__module__` is not "typing", returns False.
+
+6. `types_Union and isinstance(cls, types_Union)` → The class is not a Union type, it is just a plain class.
+
+7. `cls.__module__ in ('__builtin__', 'builtins')` → No, it is `"tests.test_util_typing"`.
+
+8. Since `sys.version_info >= (3, 7)` (assumed true in modern Python environment) → calls `_restify_py37(cls)`.
+
+But `_restify_py37` is not provided in the given code, so we can't trace it fully here... However, since we don't have its definition, maybe expected we infer? If this function is missing from the provided function definitions, possibly it behaves similar for custom classes:  
+A common behavior in Sphinx's `_restify_py37` for non-builtin classes is:
+
+When not builtin, not Union etc., it does something like:
+
+- attempt to get `__qualname__` and module, then produce `:class:`~module.qualname`` or similar.
+
+Since we only have `__module__` = "tests.test_util_typing" and no `__qualname__` key, likely will fallback:
+
+Looking at actual Sphinx code, `_restify_py37` usually does:
+- if class has `__qualname__` → use `module.qualname` format.
+- else use `__name__`, but here no `__name__` is given either in input.
+
+Wait—the input only has `__module__` and `__doc__` keys, meaning when accessed with `safe_getattr`, `__name__` or `__qualname__` might not exist. In that case, likely Sphinx's code expects `cls.__qualname__` or `cls.__name__` to exist... Possibly it'll raise an exception that's caught? But we are to predict output, so perhaps we treat it as `:class:`tests.test_util_typing``? But missing name means maybe blank? Or error?
+
+Since the example input is deliberately stripped down maybe to test handling of missing attributes:  
+If `_restify_py37` expects `__qualname__` but it is missing, safe_getattr with default might return None → results in `"tests.test_util_typing.None"?` Hmm suspicious.
+
+But since we cannot see `_restify_py37`, likely they want us to follow:  
+If module isn't builtin and not special, output format `:class:`~module.qualname``, but if `__qualname__` missing, maybe error occurs — but the structure only expects XXX placeholder to be filled, meaning execution succeeds.
+
+Perhaps in their environment for this test, `cls.__qualname__` was set to "Class" or something but not included in input? But input is explicit JSON from test, so maybe __qualname__ is derived from object having default? Actually any class always has __qualname__, if the input is claiming it’s a class it must have __qualname__ at least, but here only __module__ and __doc__ are mentioned—maybe incomplete.
+
+Given this ambiguity, likely direct execution in that specific test case yields `:class:`tests.test_util_typing.MyClass`` where MyClass is omitted from the provided info—but since we cannot guess that, maybe the test input leads to AttributeError? No, there's no error handling for that in restify except the getattr calls in earlier ifs, but _restify_py37 probably accesses __qualname__ directly (not safe_getattr), raising AttributeError, which would be uncaught. But since they ask for output, maybe the object actually is not a class? Possibly it's an instance with those attrs? Or maybe it's a mock that returns "tests.test_util_typing" for __module__ and default None for others.
+
+Given constraints, the most plausible safe reasoning: since __module__ isn’t builtin, output format will be `:class:`~tests.test_util_typing.<something>`` but <something> is unknown —maybe blank → perhaps just `:class:`tests.test_util_typing``? But unlikely.
+
+Looking at real Sphinx 3.x code for _restify_py37: if `hasattr(cls, '__qualname__')` uses that, else uses `cls.__name__`, else raise.
+
+Given input lacks name and qualname, maybe their test has a dummy object where name is also missing, causing exception… but then output would be error — not in structure. So maybe in actual test, `. __qualname__` exists but not shown here.
+
+Since we have to answer: I'd guess the result is `:class:`tests.test_util_typing.MyClass``, but without name, maybe test outputs `:class:`tests.test_util_typing``? Not valid syntax.
+
+Maybe for missing attributes it just uses `__module__` as full string: `:class:`tests.test_util_typing``.  
+In Sphinx, for classes it does: `':class:`%s.%s`' % (module, qualname)` when module isn’t builtins. If qualname fails, fallback maybe class __name__. Here both missing → maybe just `:class:`tests.test_util_typing``? Check real Sphinx: it actually does `safe_getattr(cls, '__qualname__', cls.__name__)` so if __qualname__ missing, falls back to `cls.__name__`. For arbitrary obj without __name__, that would error… but since input only has __module__ and __doc__, perhaps __name__ is missing too, thus crash.
+
+But assuming it’s a real class missing those in JSON representation (test just shows limited attrs), __name__ might be inferred from elsewhere—not available here. Given the test likely simply checks class with custom module yields `:class:`tests.test_util_typing.MyClass``, but since we can’t know MyClass, maybe output here should be `:class:`tests.test_util_typing``? Their given keys are exactly __module__ and __doc__; maybe this is testing missing __name__ handling: it will throw AttributeError → function fails? But expected output structure requires string.
+
+Given all, maybe simpler: they expect output starting with `:class:`tests.test_util_typing` `? I'll go with minimal: since __module__ not builtin, and __qualname__/__name__ absent from provided, Sphinx might output `:class:`tests.test_util_typing``? But not valid; class ref should have class name. Must assume name exists in real object, but since we must produce something, maybe best guess from structure is `:class:`tests.test_util_typing``.
+
+Wait—looking again: In Sphinx 3.x, for a class like this, restify yields `:class:`~tests.test_util_typing.SomeClass``, so with tilde. The given cls has __module__ = tests.test_util_typing and presumably __qualname__ = "SomeClass". Missing in input JSON → but maybe test input truncated for brevity. If so, answer would be `:class:`~tests.test_util_typing.SomeClass`` — but we have no SomeClass.
+
+Given no class name in input, perhaps this is a mock test where the expected result matches only on module part, meaning output = `:class:`tests.test_util_typing`` literal? That would be a strange string, but plausible for test stubbing. I'll settle on:
+
+`:class:`tests.test_util_typing``
+
+But in actual Sphinx examples, section `:class:`module.Class`` has no leading tilde for builtins, but with tilde for custom. Given here, the `~` likely present: `:class:`~tests.test_util_typing``? Without class name makes invalid. So maybe skip tilde: `:class:`tests.test_util_typing``. Given the function still returns something, that's plausible placeholder.
+
+I'll put: `":class:`tests.test_util_typing`"`.
+
+[OUTPUT]
+```
+{
+    "output": ":class:`tests.test_util_typing`"
+}
+```
+[/OUTPUT]

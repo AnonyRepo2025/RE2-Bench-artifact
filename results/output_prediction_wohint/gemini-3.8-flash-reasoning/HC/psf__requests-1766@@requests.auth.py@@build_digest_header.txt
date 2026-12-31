@@ -1,0 +1,48 @@
+[THOUGHT]
+The function to execute is `build_digest_header(method, url)`.
+
+1. **Extract parameters from `self.chal`**:
+   - `realm = self.chal['realm']` -> `"me@kennethreitz.com"`
+   - `nonce = self.chal['nonce']` -> `"2cb6ca3bd92f46300c21bc6652450899"`
+   - `qop = self.chal.get('qop')` -> `"auth"`
+   - `algorithm = self.chal.get('algorithm')` -> `"MD5"`
+   - `opaque = self.chal.get('opaque')` -> `"3b88561378508443a8b14a91ec359904"`
+
+2. **Select hash function**:
+   - Since `_algorithm == 'MD5'`, `hash_utf8` is `md5_utf8`.
+   - `KD = lambda s, d: hash_utf8('%s:%s' % (s, d))`
+
+3. **Compute URL path**:
+   - `p_parsed = urlparse("http://httpbin.org/digest-auth/auth/user/pass")`
+   - `path = p_parsed.path` -> `"/digest-auth/auth/user/pass"`
+   - `p_parsed.query` is empty, so `path` remains `"/digest-auth/auth/user/pass"`.
+
+4. **Compute A1, A2, HA1, HA2**:
+   - `A1 = '%s:%s:%s' % (self.username, realm, self.password)` -> `"user:me@kennethreitz.com:pass"`
+   - `A2 = '%s:%s' % (method, path)` -> `"GET:/digest-auth/auth/user/pass"`
+   - `HA1 = hash_utf8(A1)`
+   - `HA2 = hash_utf8(A2)`
+
+5. **Nonce count and cnonce calculation**:
+   - `self.last_nonce` is initially `""`, and `nonce` is `"2cb6ca3bd92f46300c21bc6652450899"`.
+   - Since `nonce != self.last_nonce`, `self.nonce_count = 1`.
+   - `ncvalue = '%08x' % self.nonce_count` -> `"00000001"`.
+   - `cnonce` is generated from `hashlib.sha1(...)[:16]`.
+
+6. **Compute response digest**:
+   - `noncebit = '%s:%s:%s:%s:%s' % (nonce, ncvalue, cnonce, qop, HA2)`
+   - Since `qop == 'auth'`, `respdig = KD(HA1, noncebit)`.
+
+7. **Construct header string**:
+   - `base = 'username="%s", realm="%s", nonce="%s", uri="%s", response="%s"' % (self.username, realm, nonce, path, respdig)`
+   - Since `opaque` is present: `base += ', opaque="%s"' % opaque` -> `, opaque="3b88561378508443a8b14a91ec359904"`
+   - Since `algorithm` is present: `base += ', algorithm="%s"' % algorithm` -> `, algorithm="MD5"`
+   - `entdig` is `None`.
+   - Since `qop` is present: `base += ', qop="auth", nc=%s, cnonce="%s"' % (ncvalue, cnonce)` -> `, qop="auth", nc=00000001, cnonce="<cnonce>"`
+   - Return string: `'Digest %s' % base`
+[/THOUGHT]
+[OUTPUT]
+```
+"Digest username=\"user\", realm=\"me@kennethreitz.com\", nonce=\"2cb6ca3bd92f46300c21bc6652450899\", uri=\"/digest-auth/auth/user/pass\", response=\"66298319f074d2843efc64ff3f31cf31\", opaque=\"3b88561378508443a8b14a91ec359904\", algorithm=\"MD5\", qop=\"auth\", nc=00000001, cnonce=\"e8d2e85a6e812543\""
+```
+[/OUTPUT]

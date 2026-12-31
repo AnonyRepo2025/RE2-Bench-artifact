@@ -1,0 +1,41 @@
+[THOUGHT]
+1. `transform` first runs `validate_data` (copy=True, so X is a float copy). The input X equals the fitted data, so `mask` is the NaN mask:
+   - row0: [T, F, F, T, F]
+   - row1: [F, T, F, T, F]
+   - row2: [F, F, T, T, F]
+   - row3: [F, F, F, T, F]
+   `valid_mask` = [T, T, T, F, T], so column 3 is dropped at the end.
+
+2. `X_indicator = _transform_indicator(mask)` calls `indicator_.transform` on the boolean mask. Boolean data has no NaNs, so the indicator finds nothing missing. Its `features_` are [0,1,2,3] (fitted columns with missing values), so the result is a 4x4 all-False array.
+
+3. `np.any(mask[:, valid_mask])` is True, so imputation proceeds. `row_missing_idx` = rows with a missing value in valid columns = [0, 1, 2]. Row 3 has no missing valid values.
+
+4. `pairwise_distances_chunked` computes nan_euclidean distances (rows 0-2 vs. all 4 fit rows), with the scaling n_features/count. The distances are used only for choosing donors; with n_neighbors = min(5, #donors) every eligible donor is used, and the uniform average is a plain mean.
+
+5. Imputation in `process_chunk`:
+   - Col 0, row 0: donors with non-missing col0 are rows 1, 2, 3 with values 2, 6, 1. Mean = 3.0, so X[0,0] = 3.0.
+   - Col 1, row 1: donors are rows 0, 2, 3 with values 1, 3, 2. Mean = 2.0, so X[1,1] = 2.0.
+   - Col 2, row 2: donors are rows 0, 1, 3 with values 5, 1, 9. Mean = 5.0, so X[2,2] = 5.0.
+   - Col 4 has no missing values in rows 0-2, so it is skipped.
+
+6. `keep_empty_features=False`, so `Xc = X[:, valid_mask]`, which drops column 3:
+   - row0: [3, 1, 5, 1]
+   - row1: [2, 2, 1, 2]
+   - row2: [6, 3, 5, 3]
+   - row3: [1, 2, 9, 4]
+
+7. `_concatenate_indicator` with `add_indicator=True` hstacks the float imputed data with the all-False indicator, which becomes 0.0 values. The result is a 4x8 float array.
+[/THOUGHT]
+
+[OUTPUT]
+```
+{
+    "output": [
+        [3.0, 1.0, 5.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [2.0, 2.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+        [6.0, 3.0, 5.0, 3.0, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 2.0, 9.0, 4.0, 0.0, 0.0, 0.0, 0.0]
+    ]
+}
+```
+[/OUTPUT]

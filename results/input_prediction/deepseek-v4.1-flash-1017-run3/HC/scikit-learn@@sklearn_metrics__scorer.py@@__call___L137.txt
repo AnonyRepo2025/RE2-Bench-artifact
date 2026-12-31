@@ -1,0 +1,47 @@
+## Reasoning
+
+The output is `{"score": -Infinity}`. In `__call__`, for each scorer in `self._scorers`, the result is stored in `scores[name] = score`. So the only scorer key is `"score"`, and its computed value is `-Infinity`.
+
+For the value to be `-Infinity`:
+- If the scorer is a `_BaseScorer`, `scorer._score(...)` returns `self._sign * self._score_func(y_true, y_pred, ...)`. A `-Infinity` result comes from a scoring function such as `neg_mean_squared_error` (sign `-1`) applied to a very large error, or from `_score_func` returning `inf` with sign `1`... but more naturally `neg_*` loss gives `-inf` when the error is infinite.
+- Simpler: no sample_weight routing needed, routing disabled, kwargs empty → `common_kwargs = {}`, and each scorer gets `Bunch(score={})`.
+- `_use_cache(estimator)`: if only 1 scorer, returns `False` → `cache=None`. That's consistent with single scorer.
+- `args`: estimator plus whatever positional args (e.g. `X`, `y_true`). Structure shows `args` contains `estimator` and `args` (tuple). Keep `args` as empty tuple is fine — but `_score` needs `X, y_true`. Since structure has `"args": XXX` as its own field, we can set it to a tuple like `(X, y_true)`; but to keep it simple and consistent with typical minimal invocation, set `args` to `[]`—the routing is only via kwargs (empty). Actually for a real scoring call `_score` needs X and y_true positionally; but the prediction just needs plausible values. To produce `-Infinity` we just need a scorer that yields it.
+
+Given the structure, `_scorers` is `{"score": <something>}` — a scorer object. `_raise_exc` can be `True` (default) or `False`. Since no exception occurred (score present), either works; default `True` is natural.
+
+`estimator` — any estimator object; we can't name it concretely, so a placeholder like `"estimator"` or an object representation is needed. In JSON we usually represent unknown objects as strings or minimal dicts.
+
+**Key insight**: The name `"score"` and value `-Infinity` strongly suggest a scorer computing a negative metric on infinite error, e.g. `neg_mean_squared_error` with `y_pred` containing `inf`, or simply a mocked scorer returning `-inf`. Since we only need to fill placeholders, set:
+
+- `_scorers.score`: a scorer that yields `-Infinity` — represent as a stub like `{"_score_func": "neg_mean_squared_error", "_sign": 1, "_kwargs": {}, "_response_method": "predict"}` or simply `"scorer"`. Keep it as an object placeholder.
+- `_raise_exc`: `true` (no exception happened).
+- `estimator`: placeholder object.
+- `args`: `[]` (positional args tuple).
+
+Given the ambiguity, I'll produce a minimal consistent input.
+
+## Answer
+
+[INPUT]
+```
+{
+    "self": {
+        "_scorers": {
+            "score": {
+                "_score_func": "neg_mean_squared_error",
+                "_sign": 1,
+                "_kwargs": {},
+                "_response_method": "predict"
+            }
+        },
+        "_raise_exc": true
+    },
+    "args": {
+        "estimator": "estimator",
+        "args": []
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

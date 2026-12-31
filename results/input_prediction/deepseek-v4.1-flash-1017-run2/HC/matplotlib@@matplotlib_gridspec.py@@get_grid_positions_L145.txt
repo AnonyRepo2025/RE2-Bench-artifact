@@ -1,0 +1,111 @@
+We want `get_grid_positions(fig)` to return:
+- `fig_bottoms = array([0.1])` (or list yields `"[0.1]"` after string conversion)
+- `fig_tops = array([0.9])`
+- `fig_lefts = array([0.125])`
+- `fig_rights = array([0.9])`
+
+From the code:
+
+```
+cell_h = tot_height / (nrows + hspace * (nrows - 1))
+sep_h = hspace * cell_h
+norm = cell_h * nrows / sum(self._row_height_ratios)
+cell_heights = [r * norm for r in self._row_height_ratios]
+sep_heights = [0] + [sep_h] * (nrows - 1)
+cell_hs = np.cumsum(np.column_stack([sep_heights, cell_heights]).flat)
+fig_tops, fig_bottoms = (top - cell_hs).reshape((-1, 2)).T
+```
+
+If nrows = 1:
+
+- cell_h = tot_height / (1 + hspace*0) = tot_height
+- sep_h = hspace * cell_h, but for nrows=1: sep_heights = [0] (since `[sep_h]*(0)` is empty).
+- norm = cell_h * 1 / sum(height_ratios).
+- If height_ratios = [1], norm = cell_h.
+- cell_heights = [cell_h].
+- column_stack([0], [cell_h]) → flat = [0, cell_h]
+- cumsum → [0, cell_h]
+
+Now fig_tops, fig_bottoms = (top - [0, cell_h]).reshape((-1,2)).T
+
+For nrows=1: top - [0, cell_h] = [top, top-cell_h]. reshape((1,2)) gives [[top, top-cell_h]].
+.T gives [[top], [top-cell_h]] shape (2,1). 
+fig_tops is first row [top], fig_bottoms is second row [top-cell_h].
+
+We need fig_bottoms[0] = 0.1, fig_tops[0] = 0.9.
+
+Thus top - cell_h = 0.1 → cell_h = 0.8. And top=0.9. So tot_height = top - bottom = cell_h = 0.8 (since nrows=1).
+
+So bottom = top - 0.8 = 0.1. That means left=?? for bottom? Wait tot_height = top - bottom = 0.8 ⇒ if top=0.9 ⇒ bottom=0.1. Good.
+
+Check columns.
+
+```
+cell_w = tot_width / (ncols + wspace * (ncols-1))
+sep_w = wspace * cell_w
+norm = cell_w * ncols / sum(col_width_ratios)
+cell_widths = [r * norm for r in col_width_ratios]
+sep_widths = [0] + [sep_w]*(ncols-1)
+cell_ws = np.cumsum(np.column_stack([sep_widths, cell_widths]).flat)
+fig_lefts, fig_rights = (left + cell_ws).reshape((-1,2)).T
+```
+
+ncols=1:
+
+cell_w = tot_width / (1 + 0) = tot_width
+sep_widths = [0]
+If col_width_ratios=[1] ⇒ norm = cell_w, cell_widths=[cell_w]
+column_stack([0],[cell_w]).flat = [0, cell_w]
+cumsum = [0, cell_w]
+left + [0, cell_w] = [left, left+cell_w]
+reshape(1,2) → [[left, left+cell_w]]
+.T → [[left],[left+cell_w]]
+
+fig_lefts=left=0.125, fig_rights=left+cell_w=0.9 ⇒ cell_w=0.775. tot_width = right-left = cell_w=0.775, left=0.125 ⇒ right=0.9.
+
+So subplot params: left=0.125, bottom=0.1, right=0.9, top=0.9? Wait top=0.9, right=0.9? right=0.9 from calculation: left=0.125, right=left+0.775=0.9 yes.
+
+So left=0.125, bottom=0.1, right=0.9, top=0.9.
+
+tot_width = 0.775, tot_height=0.8.
+
+Now nrows=1, ncols=1, height_ratios=[1], width_ratios=[1].
+
+figure param: fig can be anything providing subplotpars and get_position; but here get_subplot_params uses self._subplot_spec.get_position or something, but in this mock-instantiated GridSpecBase, get_subplot_params is overridden? No, in given code it's defined as `pass`. Oh wait, then calling get_grid_positions would call `self.get_subplot_params(fig)` but here the code for get_grid_positions uses subplot_params attributes. In real execution, they must provide an object where get_subplot_params returns something with left,right,bottom,top,wspace,hspace set appropriately.
+
+But since structure has left,bottom,right,top,wspace,hspace as fields of self? Actually in structure, these are under "self": fields "left","bottom","right","top","wspace","hspace", presumably they come from the subplot_params. So likely the object has these values or mock is set to return them.
+
+The prediction: figure can be anything, but in args fig is provided, maybe just something like a mock. But the args fig is XXX, maybe it's None? Let's check: get_grid_positions(self, fig) — fig is the figure. In test they might pass a mock or an actual figure. The output depends only on subplot params actually (left,bottom,right,top,wspace,hspace) and ratios. For the given output, fig's role is irrelevant as long as subplot params are set accordingly. So we can set fig to anything, maybe None is fine if get_subplot_params doesn't need it? But real implementation uses fig in get_subplot_params for _subplot_spec.get_position(figure), but in this mock, self might contain left,bottom,... directly? Structure has them under self: "left": XXX etc. That suggests maybe this mock sets subplot params directly.
+
+Thus I'll guess fig is just a dummy object or None, but maybe they actually pass a mock. Could be `None` works for prediction.
+
+Wspace: We had ncols=1, wspace doesn't matter (no sep). Similarly hspace doesn't matter (nrows=1). So we can set wspace=0.2, hspace=0.2 (defaults) or whatever, but structure wants them. Possibly 0.2 default. But since they don't affect, let's pick defaults 0.2. Actually matplotlib default wspace=0.2, hspace=0.2.
+
+Thus:
+nrows=1, ncols=1, height_ratios=[1], width_ratios=[1], left=0.125, bottom=0.1, right=0.9, top=0.9, wspace=0.2, hspace=0.2.
+
+Figure: maybe None.
+
+[INPUT]
+```
+{
+    "self": {
+        "left": 0.125,
+        "bottom": 0.1,
+        "right": 0.9,
+        "top": 0.9,
+        "wspace": 0.2,
+        "hspace": 0.2,
+        "figure": null,
+        "_nrows": 1,
+        "_ncols": 1,
+        "_row_height_ratios": [1],
+        "_col_width_ratios": [1]
+    },
+    "args": {
+        "fig": null
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

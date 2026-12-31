@@ -1,0 +1,113 @@
+We start with the call:
+
+```python
+self = Mul(sin(x*a_)**n_, cos(x*a_)**m_)
+expr = cos(x)
+repl_dict = None
+old = False
+```
+
+First step in `Mul.matches`: `expr = sympify(expr)` — `cos(x)` is already a SymPy expression, so no change.
+
+`self.is_commutative` is True and `expr.is_commutative` is True, so proceed to `_matches_commutative`.
+
+Inside `_matches_commutative`:
+- `self == expr`? No.
+- `_matches_simple`? Probably fails.
+- Split into wild part and exact part using `sift` looking for Wild in pattern args not present in expr.
+
+The pattern args are:
+- `sin(x*a_)**n_` (has Wilds)
+- `cos(x*a_)**m_` (has Wilds)
+
+The expression `cos(x)` has no Wilds in pattern parts. Actually, the `cos(x*a_)**m_` contains `a_` and `m_` — both Wilds, so it has Wild and expr is cos(x) — expr doesn’t contain `cos(x*a_)**m_` literally, so it falls into wild part.
+
+`exact_part` is empty, so `wild_part = [sin(x*a_)**n_, cos(x*a_)**m_]` ordered.
+
+Now in the while loop:
+
+`expr = cos(x)`, `args = (cos(x),)`.
+
+`expr_list = (1, cos(x))`.
+
+Loop `last_op` in reversed(expr_list) → first `cos(x)`, then `1`.
+
+First, `w = cos(x*a_)**m_`:
+
+Try `w.matches(cos(x), repl_dict=None)`. This is a Pow with base `cos(x*a_)` and exp `m_`. For `w.matches(cos(x))`: the Pow pattern matching: base must match base, exp must match exp.
+
+Exponent `m_` is Wild — can match exponent 1 (since cos(x) = cos(x)**1).
+
+Base: `cos(x*a_)` matching `cos(x)`. Function cos matches cos, argument `x*a_` should match `x`.
+
+`x*a_` (Mul) matching `x`. Commutative match: pattern `x*a_` (Mul(x, a_)), target `x`.
+
+Here, `a_` Wild in Mul matches: target args ordered → `(x,)`. Pattern wild part: `a_`, exact part: `x`. Wait, is `x` exact? Pattern has `x` as a Symbol (not Wild) and `a_` as Wild. So exact_part collects factors in self.args that don't have Wild but are in expr? Actually `sift` with condition: `p.has(Wild, WildFunction) and not expr.has(p)`. For pattern factor `x` (a Symbol without Wild) → condition False (since no Wild), so goes to exact_part. Factor `a_` has Wild and not in expr? `expr` = x, does it have `a_`? No — so `a_` goes to wild_part.
+
+So exact_part = [x], wild_part = [a_].
+
+exact = x, newexpr = expr / exact = x / x = 1.
+
+newpattern = a_, newexpr = 1. `a_.matches(1)` → repl_dict = {a_: 1}.
+
+So base cos matched with a_=1.
+
+Back to Pow match: `cos(x*a_)**m_` matched with `cos(x)` → repl_dict = {a_: 1, m_: 1}.
+
+Then `d2 = self.xreplace(d1).matches(expr, d1)`. That means substitute a_=1, m_=1 in self:
+
+self becomes: sin(x*1)**n_ * cos(x*1)**1 = sin(x)**n_ * cos(x).
+
+Does this match expr = cos(x)?
+
+Now pattern: sin(x)**n_ * cos(x), expr = cos(x).
+
+Factor sin(x)**n_ has Wild n_, does expr=cos(x) have sin(x)**n_? No → wild_part.
+
+Factor cos(x) exact (no Wild), goes to exact_part.
+
+exact = cos(x), newexpr = expr / exact = cos(x)/cos(x) = 1.
+
+newpattern = sin(x)**n_.
+
+sin(x)**n_ matching 1: Pow(base=sin(x), exp=n_) matching 1. 1 = sin(x)**0, so base must match sin(x) with exp 0 → n_=0.
+
+So repl_dict = {a_:1, m_:1, n_:0}.
+
+Then check `d2 = self.xreplace(d1).matches(expr, d1)`? Actually `self.xreplace({a_:1, m_:1, n_:0})` = sin(x)**0 * cos(x)**1 = 1 * cos(x) = cos(x) = expr.
+
+So final match dict: {a_: 1, m_: 1, n_: 0}.
+
+But wait — check: does `n_=0` cause self to become cos(x)? Yes. Does it return that? Possibly yes.
+
+In `_matches_commutative`, d2 not None → return d2.
+
+So final repl_dict = {a_: 1, m_: 1, n_: 0}.
+
+Thus:
+
+- a_ = 1
+- m_ = 1
+- n_ = 0
+
+But note: input `expr` start is `cos(x)`, but pattern also has sin part; n_=0 kills sin part. This works.
+
+Thus final:
+
+```json
+{
+    "a_": 1,
+    "m_": 1,
+    "n_": 0
+}
+```
+
+[OUTPUT]
+```
+{
+    "a_": 1,
+    "m_": 1,
+    "n_": 0
+}
+```
+[/OUTPUT]

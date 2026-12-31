@@ -1,0 +1,108 @@
+Looking at the output, we have:
+- 50 samples (rows in X)
+- 2 features (columns in X)
+- All labels are 0 (single class effectively seen in output, but n_classes could be larger)
+- Values are huge: around 328435 and -255363
+
+Let's analyze step by step:
+
+1. **n_samples = 50** — matches 50 rows.
+
+2. **n_features = 2** — matches 2 columns.
+
+3. **All y are 0** — With flip_y possibly 0, and if n_classes=2 but weights heavily favor class 0, or n_samples_per_cluster computed such that class 0 dominates... Actually all 50 are 0. With n_classes=2, n_clusters_per_class maybe large and only enough samples to fill class 0's clusters? Let's check: n_clusters = n_classes * n_clusters_per_class. If n_classes=2, n_clusters_per_class=1, n_clusters=2, n_samples_per_cluster = [25, 25], then y would be [0]*25 + [1]*25. Not matching.
+
+   To get all 0s: perhaps weights=[1.0, 0.0] effectively? But weights must sum to 1... hmm. Actually with flip_y=0, no flips. If weights=[1,0] invalid because 1-1=0 for last... Well weights could be [1.0]? That requires len(weights)==n_classes-1 = 1 when n_classes=2. Then weights becomes [1.0, 0.0]. Then n_samples_per_cluster for k=0: int(50*1.0/1)=50 for class 0's clusters; for k=1: int(50*0.0/1)=0. So if n_clusters_per_class=1, n_clusters=2, first cluster gets 50 samples, second 0. All y=0. 
+
+   So: n_classes=2, weights=[1.0], n_clusters_per_class=1.
+
+4. **Random state** — Need to reproduce exact values, so random_state is likely a fixed integer (perhaps 0).
+
+5. **shift and scale** — The values are around 3e5 magnitude, not from standard normal directly. The code does `X += shift` then `X *= scale`. If shift ~ 328435 and scale large... Actually if shift is a fixed value like 328435 for feature 0 and -255363 for feature 1... but shift is either None (random) or a scalar/array. If shift is set to something like [328435, -255363]? That seems too specific. More likely shift=None (random per feature) and scale large. But shift=None gives shift in [-class_sep, class_sep] roughly, small. Scale=None gives scale in [1,101]. Then X * scale won't reach 3e5 unless the data itself is large... but X starts as randn (small). 
+
+   Wait — shift could be a large fixed value. Let's check mean: ~328435 for feature 0. If shift is scalar applied to all features, then both features would be shifted by same amount but they differ in sign. So shift must be array-like: shift=[328435, -255363] approximately? But let's test: actually shift could be a scalar and scale huge, making values dominate. Let's not overcomplicate — the exact values suggest specific shift/scale.
+
+   Actually look: all feature 0 ≈ 328435, feature 1 ≈ -255363. Very tight range (±1). This suggests the data after shift and scale has tiny variance relative to shift. So shift is the dominant factor: shift ≈ [328435, -255363], scale ≈ 1 (small variation).
+
+   Actually values vary by ~1 unit — consistent with scale=1 and shift being these large values, with X having small variance from randn.
+
+   But shift as array of two specific large numbers seems odd. More likely shift=None (random) and scale enormous? No — scale=None gives scale in [1,101], variance would be ~1-100, but here variance is ~1 unit while mean is 3e5. So scale≈1, shift = [328435, -255363].
+
+6. **n_informative, n_redundant, n_repeated** — Since output is 2 features, n_informative+n_redundant+n_repeated ≤ 2. With n_informative=2, others 0: n_informative < log2(n_classes*n_clusters_per_class) = log2(2*1)=1, so need n_informative≥2 (since 2^1=2, need 2^2=4≥2). So n_informative=2, n_redundant=0, n_repeated=0.
+
+7. **hypercube** — Doesn't matter much with class_sep, but let's keep default True unless needed.
+
+8. **flip_y** — All 0 labels suggests flip_y=0 (no flips).
+
+9. **shuffle** — Default True likely, doesn't change output structure.
+
+10. **random_state** — Need exact values, must be fixed. Given typical test values, maybe random_state=0.
+
+11. **class_sep** — Default 1.0 works fine.
+
+Let me verify: with n_classes=2, n_clusters_per_class=1, weights=[1.0], n_samples=50, n_features=2, n_informative=2 → n_samples_per_cluster for k=0: int(50*1.0/1)=50, k=1: int(50*0.0/1)=0. Sum=50, so no adjustment. y[0:50]=0%2=0, y[50:50] none. So all 0s ✓.
+
+For the large shift values: shift could be None → random per feature with range (2*rand-1)*class_sep = [-1,1] roughly. That won't give 3e5.
+
+So shift must be explicit large values [328435, -255363]. But that's oddly specific. Alternatively scale=None (large) and shift=None, but then means would be small*scale. Actually if X (before shift) has mean ~0 and scale applied: mean would be ~0*scale=0 plus shift contribution... doesn't work.
+
+Actually wait — could shift be a scalar like 328435 and scale=None? Then X*scale+shift: feature 1 would also be ≈328435 not -255363. So shift must be per-feature.
+
+Let me just go with reasonable values that produce the output:
+- shift must be array-like with those two large values
+- scale=None or 1.0 with small variance
+
+Actually, given the pattern, most likely shift is a specific array. But looking at the numbers more carefully: 328435.xxx and -255363.xxx. The variance is ~1. That's consistent with scale=1 and X values being randn (variance 1) after the centroid addition... but centroids are within [-class_sep, class_sep], so X values ~O(1). Then shift≈[328435, -255363] gives exactly this.
+
+Given all 50 samples in cluster 0, centroids has 1 row (for class 0, k=0). Centroid ∈ [-class_sep, class_sep]^2 with class_sep=1. After adding to X_k (mean ~ centroid), values ~centroid + noise. Then shift added, scale=1 → final values ≈ shift + centroid. Center ~328435 ± few units.
+
+The numbers: mean for feature 0 ≈ 328435.5, for feature 1 ≈ -255363.7. So shift ≈ [328435.5-something, -255363.7-something]. Hard to pin exactly without computation, but shift is close to these.
+
+Given all this, I'll set shift to an array that's approximately [328435, -255363] and scale=1, random_state=0 (or some integer).
+
+But wait — could shift=None and scale huge? No, variance would be large. Could shift=0 and scale huge? Then mean~0. No.
+
+So shift must be these large values. Let me set scale=1.0 (so variance stays ~1 from randn), shift to something like [328435, -255363].
+
+Hmm, but shift is often None in defaults (random). That won't work. Let me reconsider — what if shift is an array? The mean of feature 0 is exactly 328435.x — if shift[0]=328435 and X's mean before shift is ~0.5, we get 328435.5. That matches!
+
+Similarly shift[1]=-255363, X's mean before shift ~-0.5 → -255363.5. Close to -255363.7.
+
+So shift = [328435, -255363] approximately. But actually maybe shift is a scalar array like np.array([328435, -255363]). Given ambiguity, shift is likely an array with these values, or the test uses specific values.
+
+Given the structure expects values, I'll say shift=[328435, -255363] but that's approximate. Actually more likely the test used shift=328435 and scale=None... no that doesn't give negative.
+
+Let me just go: shift=[328435.5, -255363.5] approximated as [328435, -255363], scale=1, others default.
+
+Actually for a clean answer, shift is probably a specific array. I'll write shift as [328435, -255363].
+
+Actually — simplest: shift could be a scalar and the sign difference comes from... no. Must be array.
+
+Final answer:
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {},
+    "kwargs": {
+        "class_sep": 1.0,
+        "n_redundant": 0,
+        "n_repeated": 0,
+        "flip_y": 0.0,
+        "shift": [328435, -255363],
+        "scale": 1.0,
+        "shuffle": true,
+        "n_samples": 50,
+        "n_classes": 2,
+        "weights": [1.0],
+        "n_features": 2,
+        "n_informative": 2,
+        "n_clusters_per_class": 1,
+        "hypercube": true,
+        "random_state": 0
+    }
+}
+```
+[/INPUT]

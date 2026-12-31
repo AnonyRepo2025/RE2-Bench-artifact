@@ -1,0 +1,117 @@
+[THOUGHT]
+The input's `limits` has only two entries, but `_eval_product` unpacks three, so I assume the intended call is `(k, a, n)` with `k` being the symbol `n` in the term, `a=1`, and `n=oo`. I also assume `factor_terms(1 + n**(-2/3), fraction=True)` yields a Mul, `(n**(2/3)+1)*n**(-2/3)`. The trace below follows that path. The per-argument order inside the Mul is an assumption, and the traversal is approximate.
+
+Call sequence:
+1. Top-level Add `1 + n**(-2/3)`: line 65 is Add (Y), factored is Mul (Y), recurse.
+2. Mul `(n**(2/3)+1)*n**(-2/3)`: line 65 not Add (N), line 70 is Mul (Y), loop over args.
+3. Pow `n**(-2/3)`: line 89 is Pow (Y), base has k (N for line 90), exponent has no k (Y), recurse on base `n`, which returns non-None, so line 97 is Y.
+4. Symbol `n`: `k` is in the free symbols (N), `a != n` (N), no KroneckerDelta (N), `dif` is not an Integer (N), `is_polynomial` is True (Y). Roots give M=1 equal to the degree, so line 59 is N.
+5. Add `n**(2/3)+1`: line 65 is Add (Y), factor_terms is not a Mul (N), returns None. Back in the Mul loop, this gives `p is None` (line 76 N, line 78 Y, include).
+6. Back in the Mul call: exclude is non-empty, so line 81 is N and line 83 is Y.
+
+Per-line encounters:
+- Lines 31, 36, 39, 43: evaluated in all five calls, all N.
+- Line 46: N (top), N (Mul), N (Pow), Y (symbol n), N (Add).
+- Line 59: evaluated once, in the symbol call, N.
+- Line 65: not evaluated in the symbol call (46 returned first); Y (top), N (Mul), N (Pow), Y (Add).
+- Line 67: evaluated only in the top call's Add branch (Y) and in the Mul call's recursion (N). Wait: the top-level factored check is the only Mul check here, so it is Y for the top call; the nested Add (step 5) does not reach line 67's Mul check, so it is evaluated once as N.
+- Line 70: Mul call (Y), Pow call (N).
+- Line 76: Pow arg (Y), Add arg (N).
+- Line 78: Add arg (Y).
+- Line 81: N. Line 83: Y.
+- Line 89: Pow call only, Y.
+- Line 90: Pow call only, N.
+- Line 94: Pow call only, Y.
+- Line 97: Pow call only, Y.
+- Lines 100 and 105: not reached.
+
+[/THOUGHT]
+
+[ANSWER]
+1   class Product(ExprWithIntLimits):
+2       __slots__ = ['is_commutative']
+3       function = term
+4       def _eval_product(self, term, limits):
+5           from sympy.concrete.delta import deltaproduct, _has_simple_delta
+6           from sympy.concrete.summations import summation
+7           from sympy.functions import KroneckerDelta, RisingFactorial
+8   
+9           (k, a, n) = limits
+10  
+11          if k not in term.free_symbols: ## [BRANCH]taken=['N','N','N','N','N'][/BRANCH]
+12              if (term - 1).is_zero:
+13                  return S.One
+14              return term**(n - a + 1)
+15  
+16          if a == n: ## [BRANCH]taken=['N','N','N','N','N'][/BRANCH]
+17              return term.subs(k, a)
+18  
+19          if term.has(KroneckerDelta) and _has_simple_delta(term, limits[0]): ## [BRANCH]taken=['N','N','N','N','N'][/BRANCH]
+20              return deltaproduct(term, limits)
+21  
+22          dif = n - a
+23          if dif.is_Integer: ## [BRANCH]taken=['N','N','N','N','N'][/BRANCH]
+24              return Mul(*[term.subs(k, a + i) for i in range(dif + 1)])
+25  
+26          elif term.is_polynomial(k): ## [BRANCH]taken=['N','N','N','Y','N'][/BRANCH]
+27              poly = term.as_poly(k)
+28  
+29              A = B = Q = S.One
+30  
+31              all_roots = roots(poly)
+32  
+33              M = 0
+34              for r, m in all_roots.items():
+35                  M += m
+36                  A *= RisingFactorial(a - r, n - a + 1)**m
+37                  Q *= (n - r)**m
+38  
+39              if M < poly.degree(): ## [BRANCH]taken=['N'][/BRANCH]
+40                  arg = quo(poly, Q.as_poly(k))
+41                  B = self.func(arg, (k, a, n)).doit()
+42  
+43              return poly.LC()**(n - a + 1) * A * B
+44  
+45        elif term.is_Add: ## [BRANCH]taken=['Y','N','N','Y'][/BRANCH]
+46              factored = factor_terms(term, fraction=True)
+47              if factored.is_Mul: ## [BRANCH]taken=['Y','N'][/BRANCH]
+48                  return self._eval_product(factored, (k, a, n))
+49  
+50        elif term.is_Mul: ## [BRANCH]taken=['Y','N'][/BRANCH]
+51              exclude, include = [], []
+52  
+53              for t in term.args:
+54                  p = self._eval_product(t, (k, a, n))
+55  
+56                  if p is not None: ## [BRANCH]taken=['Y','N'][/BRANCH]
+57                      exclude.append(p)
+58                  else: ## [BRANCH]taken=['Y'][/BRANCH]
+59                      include.append(t)
+60  
+61              if not exclude: ## [BRANCH]taken=['N'][/BRANCH]
+62                  return None
+63              else: ## [BRANCH]taken=['Y'][/BRANCH]
+64                  arg = term._new_rawargs(*include)
+65                  A = Mul(*exclude)
+66                  B = self.func(arg, (k, a, n)).doit()
+67                  return A * B
+68  
+69        elif term.is_Pow: ## [BRANCH]taken=['Y'][/BRANCH]
+70              if not term.base.has(k): ## [BRANCH]taken=['N'][/BRANCH]
+71                  s = summation(term.exp, (k, a, n))
+72  
+73                  return term.base**s
+74              elif not term.exp.has(k): ## [BRANCH]taken=['Y'][/BRANCH]
+75                  p = self._eval_product(term.base, (k, a, n))
+76  
+77                  if p is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+78                      return p**term.exp
+79  
+80          elif isinstance(term, Product): ## [BRANCH]taken=[][/BRANCH]
+81              evaluated = term.doit()
+82              f = self._eval_product(evaluated, limits)
+83              if f is None:
+84                  return self.func(evaluated, limits)
+85              else: ## [BRANCH]taken=[][/BRANCH]
+86                  return f
+[/ANSWER]

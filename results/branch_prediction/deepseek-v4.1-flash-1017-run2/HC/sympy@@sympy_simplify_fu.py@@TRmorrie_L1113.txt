@@ -1,0 +1,107 @@
+[THOUGHT]
+The input `rv` is `cos(phi)`, which is a `cos` object (a `TrigonometricFunction`), not a `Mul`. We call `bottom_up(rv, f)`, which applies `f` to the expression tree bottom-up.
+
+Let's trace: `cos(phi)` has no Mul in its args (it's just `phi` inside). The bottom_up will process `phi` first (not a Mul → returns as is), then `cos(phi)` (not a Mul → returns as is).
+
+Actually, the `f` function is called once per node in the expression tree. The tree for `cos(phi)`:
+- `phi` (Symbol) — not Mul
+- `cos(phi)` — not Mul
+
+So `f` is called twice.
+
+First call: `f(phi, first=True)`. Hmm, wait — how does bottom_up call `f`? Let me check: `bottom_up(rv, f)` calls `f` on the result. By default `first=True`. Actually, looking at sympy's `bottom_up`, the F function is applied to each node from bottom to top. Calls `F(node)` — with only one argument typically. Let me check the signature.
+
+Actually, looking at the inner `f(rv, first=True)`, the default is `first=True`. When bottom_up calls `f`, it calls `f(x)` so `first=True`.
+
+Trace:
+1. `f(phi, first=True)` — `phi.is_Mul` is False → `taken=N` → returns `phi`.
+2. `f(cos(phi), first=True)` — `cos(phi).is_Mul` is False → `taken=N` → returns `cos(phi)`.
+
+Wait — but bottom_up starts from leaves. `phi` is a leaf, so `f(phi)` first. Then `cos(phi)` — its args already processed.
+
+So there's only one branch marker at line 10. It's encountered twice (once for `phi`, once for `cos(phi)`).
+
+Both times: not Mul → not taken → 'N', 'N'.
+
+Actually, let me reconsider — does `bottom_up` call `f` on every node? Yes, it's a traversal that applies `f` to each node. For `cos(phi)`, nodes are `phi` and `cos(phi)` — both non-Mul.
+
+So `[BRANCH]taken=['N', 'N'][/BRANCH]`.
+
+But wait — I need to double check if `phi` is considered an arg of `cos(phi)`. Yes, `cos(phi).args = (phi,)`. So `bottom_up` visits `phi` then `cos(phi)`. Two calls, both N.
+
+Hmm, but actually bottom_up might only call `f` on nodes with args? Let me think — bottom_up from sympy.core.traversal: it applies F to expressions in a bottom-up manner, recursively. Typically it does call F on each node. For an atom like `phi` (Symbol, which is AtomicExpr), it would still visit it and call F.
+
+Actually, checking sympy's bottom_up: it iterates over rv.args, processes them recursively, then applies F to the rebuilt expression. For a Symbol, `rv.args` is empty, so it directly applies `F(rv)` = `f(phi)`.
+
+So yes, 2 calls both returning N.
+
+Result: `['N', 'N']`.
+[/THOUGHT]
+
+[ANSWER]
+1 from collections import defaultdict
+2 from sympy.core.mul import Mul
+3 from sympy.core.traversal import bottom_up
+4 from sympy.functions.elementary.trigonometric import (
+5     cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
+6 
+7 def TRmorrie(rv):
+8 
+9     def f(rv, first=True):
+10         if not rv.is_Mul: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+11             return rv
+12         if first:
+13             n, d = rv.as_numer_denom()
+14             return f(n, 0)/f(d, 0)
+15 
+16         args = defaultdict(list)
+17         coss = {}
+18         other = []
+19         for c in rv.args:
+20             b, e = c.as_base_exp()
+21             if e.is_Integer and isinstance(b, cos):
+22                 co, a = b.args[0].as_coeff_Mul()
+23                 args[a].append(co)
+24                 coss[b] = e
+25             else:
+26                 other.append(c)
+27 
+28         new = []
+29         for a in args:
+30             c = args[a]
+31             c.sort()
+32             while c:
+33                 k = 0
+34                 cc = ci = c[0]
+35                 while cc in c:
+36                     k += 1
+37                     cc *= 2
+38                 if k > 1:
+39                     newarg = sin(2**k*ci*a)/2**k/sin(ci*a)
+40                     take = None
+41                     ccs = []
+42                     for i in range(k):
+43                         cc /= 2
+44                         key = cos(a*cc, evaluate=False)
+45                         ccs.append(cc)
+46                         take = min(coss[key], take or coss[key])
+47                     for i in range(k):
+48                         cc = ccs.pop()
+49                         key = cos(a*cc, evaluate=False)
+50                         coss[key] -= take
+51                         if not coss[key]:
+52                             c.remove(cc)
+53                     new.append(newarg**take)
+54                 else:
+55                     b = cos(c.pop(0)*a)
+56                     other.append(b**coss[b])
+57 
+58         if new:
+59             rv = Mul(*(new + other + [
+60                 cos(k*a, evaluate=False) for a in args for k in args[a]]))
+61 
+62         return rv
+63 
+64     return bottom_up(rv, f)
+65 
+[/ANSWER]

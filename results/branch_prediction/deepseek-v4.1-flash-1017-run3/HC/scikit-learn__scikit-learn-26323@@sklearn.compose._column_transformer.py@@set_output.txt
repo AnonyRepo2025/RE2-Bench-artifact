@@ -1,0 +1,43 @@
+[THOUGHT]
+I'm tracing the execution of `set_output` on this `ColumnTransformer` instance.
+
+1. `super().set_output(transform=transform)` is called first; no branches here.
+2. The generator `transformers` is built:
+   - `self.transformers` is `None`, so `chain(None, getattr(self, "transformers_", []))`. But `transformers_` is also `None`, so this becomes `chain(None, None)` … actually `getattr(self, "transformers_", [])` returns `None`, so it's `chain(None, None)`. When iterated, this would raise an error, but since `transformers` is a generator expression, it's lazily evaluated. The `for trans in transformers:` loop iterates over it.
+   
+   Wait — actually the input says `transformers: null` and `transformers_: null`. In the real code, `transformers` is a list given at init. But here it's `None`. The generator expression would try to iterate over `chain(None, None)` which raises TypeError. But let me look more carefully — the loop is over the generator expression itself, so the chain is evaluated when the loop starts.
+
+   Hmm, but the input provided is a simplified state. Typically in tests, `transformers` would be a list of tuples. But given `null`, the `for trans in transformers:` loop would fail. Since these branch annotations only concern the annotated line 95, let me focus there.
+
+3. Line 95: `if self.remainder not in {"passthrough", "drop"}:`
+   - `self.remainder` is `"drop"`.
+   - `"drop" in {"passthrough", "drop"}` → `True`.
+   - `not True` → `False`.
+   - Branch not taken → `N`.
+
+So the answer is `['N']`.
+
+The `for trans in transformers:` loop is over an empty or problematic iterable, but regardless, line 95's condition evaluates to False based purely on `self.remainder == "drop"`.
+
+Thus taken=[N].
+[/THOUGHT]
+
+[ANSWER]
+82     def set_output(self, *, transform=None):
+83         super().set_output(transform=transform)
+84 
+85         transformers = (
+86             trans
+87             for _, trans, _ in chain(
+88                 self.transformers, getattr(self, "transformers_", [])
+89             )
+90             if trans not in {"passthrough", "drop"}
+91         )
+92         for trans in transformers:
+93             _safe_set_output(trans, transform=transform)
+94 
+95         if self.remainder not in {"passthrough", "drop"}: ## [BRANCH]taken=[N][/BRANCH]
+96             _safe_set_output(self.remainder, transform=transform)
+97 
+98         return self
+[/ANSWER]

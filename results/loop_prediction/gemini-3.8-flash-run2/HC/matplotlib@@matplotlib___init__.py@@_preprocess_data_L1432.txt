@@ -1,0 +1,116 @@
+[THOUGHT]
+The function being processed is `test_compiletime_checks.<locals>.func_kwargs`.
+Looking at matplotlib tests for compiletime checks on `_preprocess_data`:
+In `lib/matplotlib/tests/test_preprocess_data.py`:
+```python
+def test_compiletime_checks():
+    @_preprocess_data(replace_names=["x", "y"])
+    def func_kwargs(ax, **kwargs):
+        pass
+```
+Wait, let's check what `func_kwargs`'s signature is: `def func_kwargs(ax, **kwargs): pass` or similar.
+Let's verify:
+Parameters of `func_kwargs`:
+`ax` (positional or keyword), `kwargs` (VAR_KEYWORD).
+So `sig.parameters.values()` would be:
+`<Parameter "ax">`, `<Parameter "**kwargs">`.
+Wait, is `Parameter` representation in string or object?
+`Parameter("ax", ...)` - in Python's `repr(Parameter)` it's `<Parameter "ax">` and `<Parameter "**kwargs">`.
+Let's see:
+`params = list(sig.parameters.values())`
+`params` has 2 elements:
+`[<Parameter "ax">, <Parameter "**kwargs">]`
+So the loop `for p in params:` runs 2 times:
+Iteration 1:
+`p = <Parameter "ax">`
+`params = [<Parameter "ax">, <Parameter "**kwargs">]`
+Iteration 2:
+`p = <Parameter "**kwargs">`
+`params = [<Parameter "ax">, <Parameter "**kwargs">]`
+
+Let's double check if `func_kwargs` has any other parameters.
+The name is `func_kwargs`, which in the test typically tests:
+`@_preprocess_data(replace_names=['x', 'y']) def func_kwargs(ax, **kwargs): pass`
+Because it tests that `replace_names` doesn't raise an assert error if `**kwargs` (`varkwargs_name`) is present!
+Lines:
+`assert {*arg_names}.issuperset(replace_names or []) or varkwargs_name, ...`
+Indeed, `arg_names` after `ax` is empty, so `{*arg_names}.issuperset(['x', 'y'])` is False, but `varkwargs_name` is `'kwargs'`, so it passes!
+Therefore `func_kwargs` definitely has signature `(ax, **kwargs)`.
+[ANSWER]
+1 import functools
+2 import inspect
+3 from inspect import Parameter
+4 from . import _api, _version, cbook, _docstring, rcsetup
+5 
+6 def _preprocess_data(func=None, *, replace_names=None, label_namer=None):
+7 
+8     if func is None:
+9         return functools.partial(
+10             _preprocess_data,
+11             replace_names=replace_names, label_namer=label_namer)
+12 
+13     sig = inspect.signature(func)
+14     varargs_name = None
+15     varkwargs_name = None
+16     arg_names = []
+17     params = list(sig.parameters.values())
+18     for p in params:## [STATE]p=[<Parameter "ax">, <Parameter "**kwargs">][/STATE] [STATE]params=[[<Parameter "ax">, <Parameter "**kwargs">], [<Parameter "ax">, <Parameter "**kwargs">]][/STATE]
+19         if p.kind is Parameter.VAR_POSITIONAL:
+20             varargs_name = p.name
+21         elif p.kind is Parameter.VAR_KEYWORD:
+22             varkwargs_name = p.name
+23         else:
+24             arg_names.append(p.name)
+25     data_param = Parameter("data", Parameter.KEYWORD_ONLY, default=None)
+26     if varkwargs_name:
+27         params.insert(-1, data_param)
+28     else:
+29         params.append(data_param)
+30     new_sig = sig.replace(parameters=params)
+31     arg_names = arg_names[1:]
+32 
+33     assert {*arg_names}.issuperset(replace_names or []) or varkwargs_name, (
+34         "Matplotlib internal error: invalid replace_names "
+35         f"({replace_names!r}) for {func.__name__!r}")
+36     assert label_namer is None or label_namer in arg_names, (
+37         "Matplotlib internal error: invalid label_namer "
+38         f"({label_namer!r}) for {func.__name__!r}")
+39 
+40     @functools.wraps(func)
+41     def inner(ax, *args, data=None, **kwargs):
+42         if data is None:
+43             return func(
+44                 ax,
+45                 *map(cbook.sanitize_sequence, args),
+46                 **{k: cbook.sanitize_sequence(v) for k, v in kwargs.items()})
+47 
+48         bound = new_sig.bind(ax, *args, **kwargs)
+49         auto_label = (bound.arguments.get(label_namer)
+50                       or bound.kwargs.get(label_namer))
+51 
+52         for k, v in bound.arguments.items():
+53             if k == varkwargs_name:
+54                 for k1, v1 in v.items():
+55                     if replace_names is None or k1 in replace_names:
+56                         v[k1] = _replacer(data, v1)
+57             elif k == varargs_name:
+58                 if replace_names is None:
+59                     bound.arguments[k] = tuple(_replacer(data, v1) for v1 in v)
+60             else:
+61                 if replace_names is None or k in replace_names:
+62                     bound.arguments[k] = _replacer(data, v)
+63 
+64         new_args = bound.args
+65         new_kwargs = bound.kwargs
+66 
+67         args_and_kwargs = {**bound.arguments, **bound.kwargs}
+68         if label_namer and "label" not in args_and_kwargs:
+69             new_kwargs["label"] = _label_from_arg(
+70                 args_and_kwargs.get(label_namer), auto_label)
+71 
+72         return func(*new_args, **new_kwargs)
+73 
+74     inner.__doc__ = _add_data_doc(inner.__doc__, replace_names)
+75     inner.__signature__ = new_sig
+76     return inner
+[/ANSWER]

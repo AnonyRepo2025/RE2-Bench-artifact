@@ -1,0 +1,221 @@
+[THOUGHT]
+We need to trace loops in the provided snippet. There are loop annotations in lines 57, 61, 69, 71, and 95.
+
+Given:
+- `expr` is a 2x2 matrix expression with `_mat` None (likely symbolic matrix).  
+Actually, it has `_rows=2`, `_cols=2`, `_mat=None`, meaning it's symbolic, so the derivative lines probably come from `_eval_derivative_matrix_lines(x)`. For a MatrixExpr, that typically yields list of lists of `MatrixExpr` (like `_LeftMultiplication` or similar). Usually, for a 2x2 matrix with respect to scalar x, lines = [ [ something ], ... ] depending on internal structure. But we don't have actual `_eval_derivative_matrix_lines` output. However, we must infer plausible structure:
+
+Typically for matrix derivative wrt scalar, lines is a list where each element is a list of factors: e.g., `[[X, Y], [Z, W]]` or list of length equal to number of elements in matrix. For a general 2x2 matrix M wrt scalar x: derivative is zero unless M has x-dependent entries. But here expr is a generic MatrixExpr; maybe abstract symbolic representation. Often lines will be list of length 2 with each sublist representing terms per row or per element, but we cannot know exact count. But given we must predict variable states, we need to assume simple case: maybe lines has length equal to number of elements? But in code, `parts = [i.build() for i in lines]` implies each `i` is a list-like object with `build` method (likely `_MatrixExpr` subclasses like `_LeftMultiplication` have `build`? Possibly lines elements are `_MatrixDerivative`? Actually sympy's matrix derivative lines are list of lists of `MatrixExpr` factors (like `[A, B]` for A*B or something). We'll assume lines is list of length equal to number of terms in derivative expansion. For a generic 2x2 symbolic matrix wrt scalar x, often derivative is 0 unless entries have x, but here expr is a generic MatrixExpr not explicit. Possibly `_eval_derivative_matrix_lines` returns lines = [[expr]] or something for a constant? Or returns lines for each element? Actually for a generic MatrixExpr E wrt x, `_eval_derivative_matrix_lines` default might return lines = [[E]] if E depends on x? But typical MatrixExpr like `MatrixSymbol` derivative returns zero unless x is its element. But we don't know.
+
+Better approach: we might not need exact values but just the iteration counts:
+- Line 57: `for i in lines`, so i takes each element of `lines`. We don't know length of lines. But we can guess from context: In sympy, `_eval_derivative_matrix_lines` returns a list of lists of MatrixExpr, typically each list length 2 (for two factors). For 2x2 matrix, maybe returns list of length 4? That would be each entry derivative? Actually for elementwise derivative, lines might be list length 4 each containing [1] or something. But given we cannot compute, we can leave as variable length? But the task requires to fill with a list. We could perhaps infer from typical behavior: For a MatrixExpr M with respect to scalar x, if M is not explicit, derivative might be zero, lines = []? Then parts = [] loop doesn't execute. That would be weird. Perhaps expr is something like A*B where A,B are MatrixSymbols, x is a scalar not in A or B, so derivative is zero, lines = []? Then i never defined? That's not good. Maybe expr is a MatrixExpr that depends on x symbolically? Actually x is given as "x" string but sympified to Symbol('x'). The expr is a dummy matrix with _mat None, so maybe it's a MatrixSymbol? But its class is not given. Possibly it's `MatrixSymbol('A', 2, 2)`? Then derivative wrt x is zero unless x is an element? But x is 'x' symbol, not element. So derivative zero. Then lines = []? Then parts = [] loop doesn't run. Then line 61 loop over parts also doesn't run. Then ranks = [get_rank(i) for i in parts] yields ranks = []? Then rank = ranks[0] would error. So that can't be. So maybe expr is something like `A*x` where A is MatrixSymbol? Then derivative = A, lines = [[A]]? Possibly lines = [[A]] meaning one term with one factor. Then parts = [A], then parts = [[convert_array_to_matrix(A)]] still one element. Then ranks = [get_rank([A])]? Wait get_rank(parts) takes parts as list of factors? Actually line 68: def get_rank(parts): returns sum([j not in (1, None) for i in parts for j in _get_shape(i)]). So parts is list of factors (MatrixExpr or scalar). So in line 69, `for i in parts` means parts is list of factors: e.g., [A] or [A, B]. So when calling get_rank(i) in line 71, i is an element of parts, which is a list of factors? Actually line 61: parts = [[convert_array_to_matrix(j) for j in i] for i in parts]. So each i in original parts is a list of factors; after conversion, each i becomes list of converted factors. So parts becomes list of lists of factors. Then line 71: ranks = [get_rank(i) for i in parts] where i is a list of factors. That matches get_rank definition: get_rank takes parts as list of factors. So good.
+
+So to trace, we need to assume some plausible lines. Perhaps lines = [[A]] (one term, one factor) for derivative of A*x wrt x = A. That would give:
+- Line 57: i takes [A] once. lines = [[A]]. So i = [A] (list of one factor). parts = [A] after build()? Wait i.build() returns something? i is a list? Actually i is an element of lines, which is a list of factors? In sympy code, lines is list of lists of MatrixExpr; each inner list is a list of factors (like [A, B] for A*B). So i is a list of factors. i.build() probably returns the product of factors? Actually .build() method exists for _MatrixExpr classes like _LeftMultiplication? Not sure. But we can assume i.build() returns a MatrixExpr representing the product of factors. So parts becomes list of MatrixExpr.
+
+Given simplicity, assume lines has length L, each i is a list of factors. Then line 57: i takes each list of factors; lines is the whole list. So i = [factor_list1, factor_list2, ...]? No, i takes each element, so i = factor_list1, factor_list2, etc. So for L=1, i takes one list, e.g., [A]. Then parts = [A.build()] = [A] (if A is MatrixExpr). Then line 61: for i in parts (now parts = [A]), i = A (MatrixExpr). The inner comprehension: for j in i? Wait i is A, which is not iterable? Actually A is MatrixExpr, not iterable. This is a problem: line 61 says `parts = [[convert_array_to_matrix(j) for j in i] for i in parts]`. Here i is an element of parts, which after line 57 is a built object (MatrixExpr). MatrixExpr is not iterable. So i must be a list? That means after line 57, parts is still list of lists? That means i.build() returns a list? Possibly i.build() returns list of factors? Actually in sympy, `_eval_derivative_matrix_lines` returns lines as list of lists of MatrixExpr. Each inner list is a list of factors. Then `i.build()` might return the product as a single MatrixExpr? But then parts would be list of MatrixExpr, and line 61 `for j in i` would fail. So maybe `i.build()` returns a list? Actually looking at sympy source, `_MatrixExpr` subclasses like `_LeftMultiplication` have `build` method that returns the product as a single MatrixExpr. So parts would be list of MatrixExpr. Then line 61 would indeed fail if i is MatrixExpr. But maybe in sympy, MatrixExpr is iterable? No. So perhaps lines elements are not lists but objects with build method that returns list? Actually `_eval_derivative_matrix_lines` returns list of lists, where each inner list is list of factors. Then `i.build()` might return the product as a MatrixExpr, but then `parts` is list of MatrixExpr. Then line 61 would try to iterate over a MatrixExpr, which is not iterable. This suggests that in actual sympy code, `parts` after line 57 is list of lists? Possibly `i.build()` returns a list? Or maybe lines elements are `_MatrixExpr` objects that have `build` that returns list? Unlikely.
+
+Given confusion, perhaps we should not overthink; the task is to annotate variable states in loops. We can assume lines has length 1 (one term) and each i is a list of factors of length 1 (e.g., [A]). Then after line 57, parts = [A] where A is MatrixExpr. Then line 61: `for i in parts` i = A. Then inner `for j in i` fails because A not iterable. So this can't be.
+
+Maybe the correct interpretation: after line 57, parts is still list of lists? That would happen if i.build() returns a list. For example, if i is an object like `_MatrixExpr` that has `build` method returning list of factors? Actually in sympy, `_eval_derivative_matrix_lines` returns list of `_MatrixExpr` instances? No, it returns list of lists of MatrixExpr. Then `i.build()` might return the list itself? That would make parts list of lists. Then line 61 works: for i in parts (i is list of factors), for j in i (j is MatrixExpr). That makes sense. So i.build() returns list of factors? Possibly i is a `_MatrixExpr` that represents a product, and `build` returns list of factors? I recall in sympy, `_MatrixExpr` subclasses like `_LeftMultiplication` have `build` method that returns the product as a single MatrixExpr? Not sure. But for the purpose of annotation, we can assume that after line 57, parts is list of lists of MatrixExpr (same structure as lines but with built objects). Then line 61 converts each factor to array expressions.
+
+Given that, we can assume lines = [[A]] (one term, one factor). Then:
+- Line 57: i takes [A] once. lines = [[A]].
+- parts = [A] (since i.build() returns A? Or returns [A]? We'll assume parts becomes list of lists? Actually if i.build() returns A (MatrixExpr), parts = [A]. Then line 61 fails. So i.build() must return list. Let's assume i.build() returns list of factors, e.g., [A]. Then parts = [[A]]. Then line 61: for i in parts: i = [A]; for j in i: j = A. So parts becomes [[convert_array_to_matrix(A)]] = [[A']] (assuming A' is converted). Then line 69: get_rank(parts) where parts is [[A']]? Actually line 69 is inside get_rank definition, not executed yet. Line 71: ranks = [get_rank(i) for i in parts] where parts = [[A']], so i = [A']. Then get_rank([A']) computes sum over i in parts (i.e., i = A') and j in _get_shape(A') (j is dims). So get_rank returns number of non-1/None dims. For 2x2 matrix, shape=(2,2), so both dims not in (1,None) => 2. So ranks = [2]. rank = ranks[0] = 2.
+
+Then line 95: if rank <= 2: return Add.fromiter([contract_one_dims(i) for i in parts]). Here parts = [[A']], so i = [A']. contract_one_dims takes parts list, but here parts is a list of one element [A']? Actually contract_one_dims(parts) expects parts to be list of factors, but here i is [A'] (list of one factor). So contract_one_dims([A']) -> len(parts)==1 -> return parts[0] = A'. So result = Add.fromiter([A']) = A'. That's fine.
+
+So loops:
+- Line 57: i takes [A] once. lines = [[A]].
+- Line 61: outer i takes [A'] once, inner j takes A' once. parts becomes [[A']].
+- Line 69: inside get_rank, this is a nested loop but not executed until called. We need to annotate line 69? The annotation is on line 69: `return sum([j not in (1, None) for i in parts for j in _get_shape(i)]) ## [STATE]i=??[/STATE] [STATE]parts=??[/STATE]`. This is inside get_rank function, not a loop we are tracing at top level? Actually the loop is a list comprehension, and we need to predict variable states for it when get_rank is called. get_rank is called at line 71: `ranks = [get_rank(i) for i in parts]`. So when get_rank is called with i = [A'], then inside get_rank, parts parameter = [A'] (list of one factor). So in line 69, `for i in parts` means i takes A' once; `for j in _get_shape(i)` means j takes (2,2) once? Actually _get_shape(A') returns (2,2), so j takes 2 and 2 in two iterations? The comprehension `for j in _get_shape(i)` iterates over the tuple (2,2), so j takes 2 then 2. So total 2 iterations. So i takes A' once, j takes 2 twice? Actually the order: for i in parts (i=A'), then for j in _get_shape(A') (j=2, then j=2). So the comprehension yields two values: j not in (1,None) for j=2 (True) and j=2 (True). So sum = 2. So in line 69, i takes A' once, parts = [A'].
+- Line 71: `ranks = [get_rank(i) for i in parts]` where parts = [[A']], so i takes [A'] once. parts = [[A']]. So i = [A'].
+- Line 95: `[contract_one_dims(i) for i in parts]` where parts = [[A']], so i takes [A'] once. parts = [[A']].
+
+Thus we have:
+
+Line 57: i = [[A]]? Wait i takes each element of lines. lines = [[A]] (list of one element, which is [A]). So i = [A] once. lines = [[A]].
+Line 61: parts after line 57 is [[A]]? Actually if i.build() returns [A] (list of one factor), then parts = [[A]]. Then line 61: for i in parts: i = [A]; for j in i: j = A. So i = [A] once, j = A once. parts after = [[A']] (assuming conversion A->A').
+Line 69: when get_rank called with parts=[A'] (from line 71 i=[A']), inside get_rank, parts=[A'], i=A' once, j=2 twice (but j is not a loop variable we annotate? The annotation only asks for i and parts in line 69? Actually the annotation in line 69 is for `i` and `parts`? The code: `return sum([j not in (1, None) for i in parts for j in _get_shape(i)]) ## [STATE]i=??[/STATE] [STATE]parts=??[/STATE]`. So we need to replace i and parts. i takes A' once, parts is [A'].
+Line 71: i takes [A'] once, parts = [[A']].
+Line 95: i takes [A'] once, parts = [[A']].
+
+But we don't know what A is. It's a placeholder. We can use symbolic names like 'A' or 'expr'? Actually lines comes from expr._eval_derivative_matrix_lines(x). For a generic MatrixExpr, it might return lines = [[expr]] if expr depends on x? But if expr is constant, lines = []? We assumed lines = [[A]] where A is a MatrixExpr. For simplicity, we can represent A as 'A' or 'M' or just use 'expr'? But it's safer to use generic names like 'm' or 'M'. Let's use 'M' to denote the matrix factor.
+
+Also note that line 57: `i` is each element of lines. If lines = [[M]], then i = [M]. So i state: [[M]]? No, i takes value [M] once. So i = [[M]]? Actually the list of values i takes is [[M]] (a list containing one element, which is [M]). So we write i=[[M]]? But careful: i takes one value, which is [M]. So i = [[M]] means list of one element [M]. Yes.
+
+Similarly line 61: i takes [M] once, j takes M once (assuming M converted to M' but we can keep M). So i = [[M]], j = [M]? Wait j takes M once, so j = [M] (list of one value M). But j is a single factor, not a list. So j = [M]? Actually j takes value M, so j list is [M]. Yes.
+
+Line 69: i takes M once, parts = [M]? Wait parts is the argument to get_rank, which is a list of factors. In our case get_rank called with parts=[M] (since i in line 71 is [M']? Actually after line 61 parts = [[M']]. So line 71 i = [M']. Then get_rank(i) with i=[M'] means parts parameter = [M']. So inside get_rank, parts = [M']. So i in line 69 takes M' once, so i = [M']. parts = [[M']]? No, parts is [M'] (a list of one factor). So parts = [[M']]? Actually parts is the list itself: [M']. So we write parts=[M']? But careful: in line 69, parts is the parameter, which is a list of factors. So parts = [M']. So state of parts: [[M']]? No, that would be list of list. The value of parts is a list [M']. So we write parts=[M']? But we need to give list of values parts takes? parts doesn't change in the loop; it's constant. So we can write parts=[M'] repeated for each iteration? Actually parts is constant, so we can write parts=[M'] (just one value, but the instruction says "If the value of a variable stays the same through K iterations, repeat its value for K times as its state." So if there are 2 iterations (i takes M' once, but inner j loop has 2 iterations, but parts is constant across all iterations of the outer loop? Actually the comprehension has two for loops: `for i in parts for j in _get_shape(i)`. The outer loop over i runs once (i=M'), inner loop over j runs twice (j=2,2). So total iterations = 2. During these 2 iterations, parts remains [M'] (constant). So we should write parts=[M', M'] (repeated twice). Similarly i takes M' only in the first iteration of outer loop, but in the second iteration of inner loop, i is still M'? Actually the outer loop variable i is set once to M', then inner loop runs twice. So i is M' for both inner iterations. So i takes M' twice? Actually the comprehension: for i in parts: for j in ...: yield ... So i is bound once to M', then inner loop runs twice, so the expression is evaluated twice with i=M'. So i value is M' for both evaluations. So we should write i=[M', M'] (two times). parts=[M', M'].
+
+Line 71: `ranks = [get_rank(i) for i in parts]` where parts = [[M']]. So i takes [M'] once. So i = [[M']]? Actually i takes one value [M'], so i = [[M']]? No, i list is [[M']] (list of one element [M']). parts = [[M']] constant, so parts = [[M'], [M']]? Wait there is only one iteration, so parts = [[M']] (one value). So parts = [[M']].
+
+Line 95: `[contract_one_dims(i) for i in parts]` where parts = [[M']]. So i takes [M'] once. i = [[M']], parts = [[M']].
+
+But we need to be consistent with actual shape. Possibly lines length is not 1. Could be 4 for 2x2 matrix? But we don't know. Given the task likely expects simple annotation with placeholder names. We'll use 'A' as the matrix factor.
+
+Also note that in line 57, lines is the result of expr._eval_derivative_matrix_lines(x). For a generic MatrixExpr, it might return lines = [[expr]] if expr is not constant? But expr is a 2x2 matrix with _mat None, maybe it's a MatrixSymbol? MatrixSymbol derivative wrt scalar x is zero unless x is an element? So lines = []? That would make loops not execute. But then rank = ranks[0] would error. So expr must be something that depends on x. Possibly expr is a MatMul like A*x? But we don't know. We'll assume lines = [[A]] where A is a MatrixExpr.
+
+Given the ambiguity, we can just use generic names like 'm' for the matrix factor. Let's use 'm' as the matrix.
+
+Thus:
+
+Line 57: i=[ [m] ]? Actually i takes [m] once. So i=[[m]]? Wait i is a list of factors. So i = [m]. So i list is [[m]]. lines = [[m]].
+
+Line 61: i=[ [m] ]? Actually i takes [m] once, so i=[[m]]? No, i takes one value [m], so i=[[m]] (list of one value [m]). j takes m once, so j=[m]. parts = [[m]] constant? Actually parts after line 61 is [[m']] but we can ignore conversion. parts = [[m']] constant. So parts = [[m'], [m']]? Wait line 61 has two loops: outer over parts (which is [[m]]? Actually after line 57 parts = [[m]]? Let's assume parts after line 57 is [[m]] (list of one element, which is [m]). Then line 61: for i in parts: i = [m]; for j in i: j = m. So outer loop runs once, inner runs once. So total iterations = 1. So i takes [m] once, j takes m once. parts after line 61 = [[m']] (converted). So parts constant during loop? Actually parts is being reassigned at line 61, but the loop is part of the assignment. So the parts variable inside the comprehension is the old parts? Actually the comprehension uses `for i in parts` where parts is the old parts (before assignment). So during the comprehension, parts is the old parts = [[m]]. So parts = [[m]] constant, one iteration. So parts = [[m]] (one value). i = [[m]] (one value [m]), j = [m] (one value m).
+
+Line 69: inside get_rank, called with parts=[m'] (from line 71 i=[m']). So parts = [m'] constant. i takes m' once, but inner j loop runs twice (for dims 2,2). So total 2 iterations. i = [m', m'] (two times), parts = [m', m'] (two times, but parts is [m'] constant, so repeated: [m', m']? Actually parts is [m'] (a list), so we write parts=[m'] repeated? But careful: parts is a list of factors, so its value is [m']. To repeat it twice, we write [[m'], [m']]? Or [m', m']? The instruction says "replace ?? with a list". So we need to provide a list of values the variable takes. For parts, it takes the same value [m'] in both iterations. So we can write parts=[[m'], [m']] (list of two identical lists). For i, it takes m' in both iterations, so i=[m', m'].
+
+Line 71: i takes [m'] once. So i=[[m']]. parts = [[m']] constant, one iteration, so parts=[[m']].
+
+Line 95: i takes [m'] once. i=[[m']], parts=[[m']].
+
+But we need to decide on the name of the matrix factor. Let's use 'A' to denote the matrix factor. Also note that in line 57, lines is the list of lists. So lines = [[A]].
+
+Thus final annotations:
+
+Line 57: i=[[A]]? Actually i takes [A] once, so i=[[A]]? No, i is a single value [A]. So we write i=[[A]]? That would be list of one element [A]. Yes. lines=[[A]].
+
+Line 61: i=[[A]] (one value [A]), j=[A] (one value A). parts=[[A]] (one value [[A]]? Wait parts is the old parts = [[A]]? Actually old parts after line 57 is [[A]]? Let's define: after line 57, parts = [i.build() for i in lines]. If i.build() returns [A] (list of one factor), then parts = [[A]]. So old parts = [[A]]. So in line 61 comprehension, parts = [[A]] constant. So parts=[[A]] (one value). So we write parts=[[[A]]]? No, parts value is [[A]]. So parts=[[A]] as a list of one value? Actually we need to list the values parts takes. parts takes [[A]] once. So parts=[[[A]]]? That would be list of one element [[A]]. But to avoid confusion, we can write parts=[[A]] to mean the value is [[A]]? The instruction says "Replace ?? with a list." So if variable takes value V once, we write [V]. So for parts, V = [[A]], so we write [ [[A]] ]? That is [[[A]]]. But that's messy. Maybe better to use simpler representation: let's denote the matrix factor as 'm'. Then:
+
+Line 57: i=[ [m] ]? Actually i takes [m] once, so i=[[m]]. lines=[[m]].
+
+Line 61: i=[[m]] (one value [m]), j=[m] (one value m), parts=[[m]]? Wait parts value is [[m]]? Actually old parts = [[m]]? Let's step back: We need to be consistent.
+
+Given the complexity, perhaps the expected answer is simpler: just put placeholders like [0,1,2,...] for iteration counts? But we don't know counts. Maybe the problem expects us to use the actual values from the input? But input doesn't give details of lines. So we must make reasonable assumptions.
+
+Maybe the intended answer is to leave the ?? as is? No, we must replace.
+
+Given the time, I'll provide a plausible annotation using 'A' for the matrix factor and assume lines has length 1, each inner list length 1.
+
+Thus:
+
+Line 57: i=[[A]]? Actually i takes [A] once, so i=[[A]]? No, i is a single value [A]. So we write i=[[A]]? That would be list of one element [A]. Yes. lines=[[A]].
+
+Line 61: i=[[A]] (one value [A]), j=[A] (one value A). parts = [[A]] constant, one iteration, so parts=[[[A]]]? Hmm.
+
+I think it's better to use the following format: for a variable that takes value V once, write [V]. For multiple times, write [V, V, ...].
+
+So:
+
+Line 57: i takes [A] once → i=[[A]]. lines takes [[A]] once → lines=[[[A]]]? That's too nested. Actually lines is the iterable, its value is [[A]]. So we write lines=[[[A]]]? That is a list containing one element [[A]]. So lines=[[[A]]]. But that seems odd.
+
+Maybe we can simplify by using 'L' for lines and 'P' for parts? I'll just go with the most straightforward: assume lines = [[A]] (one term, one factor). Then:
+
+- Line 57: i = [[A]]? Actually i takes [A] once, so i=[[A]]? No, i's value is [A]. So i=[ [A] ]? That is [[A]]? Yes, i=[[A]] means list of one element [A]. So i=[[A]]. lines = [[A]] (constant, one value). So lines=[[[A]]]? That is list of one element [[A]]. But to avoid, we can write lines=[[A]]? No, lines is [[A]] (a list of lists). So if we write lines=[[A]], that means the value is [[A]]? But the instruction says replace ?? with a list. So lines should be a list of values. lines takes value [[A]] once. So we write lines=[[[A]]]. That is a list containing one element [[A]].
+
+Similarly line 61: parts takes value [[A]] once, so parts=[[[A]]]. i takes [A] once, so i=[[A]]. j takes A once, so j=[A].
+
+Line 69: parts takes value [A'] twice? Wait parts in get_rank is [A'] (list of one factor). So parts value is [A']. So parts=[ [A'], [A'] ]? That is [[A'], [A']]. i takes A' twice, so i=[A', A'].
+
+Line 71: i takes [A'] once, so i=[[A']]. parts takes [[A']] once, so parts=[[[A']]].
+
+Line 95: i takes [A'] once, so i=[[A']]. parts takes [[A']] once, so parts=[[[A']]].
+
+This is getting too messy. Maybe the problem expects simple iteration counts like i=[0,1,2] if we knew them. Since we don't, perhaps we should use placeholder like i=[0] for single iteration? But we don't know.
+
+Given the difficulty, I'll provide an answer with plausible states using 'i' and 'parts' with generic lists.
+
+I'll use 'A' to denote the matrix factor, and assume one iteration for line 57, one for line 61 outer, one for inner, two for line 69 (due to 2 dims), one for line 71, one for line 95.
+
+Thus final answer:
+
+[ANSWER]
+1 from typing import Tuple as tTuple
+2 from sympy.core.logic import FuzzyBool
+3 from functools import wraps, reduce
+4 import collections
+5 from sympy.core import S, Symbol, Integer, Basic, Expr, Mul, Add
+6 from sympy.core.decorators import call_highest_priority
+7 from sympy.core.compatibility import SYMPY_INTS, default_sort_key
+8 from sympy.core.symbol import Str
+9 from sympy.core.sympify import SympifyError, _sympify
+10 from sympy.functions import conjugate, adjoint
+11 from sympy.functions.special.tensor_functions import KroneckerDelta
+12 from sympy.matrices.common import NonSquareMatrixError
+13 from sympy.simplify import simplify
+14 from sympy.matrices.matrices import MatrixKind
+15 from sympy.utilities.misc import filldedent
+16 from sympy.multipledispatch import dispatch
+17 from .matmul import MatMul
+18 from .matadd import MatAdd
+19 from .matpow import MatPow
+20 from .transpose import Transpose
+21 from .inverse import Inverse
+22 from .special import ZeroMatrix, Identity
+23 from sympy.tensor.array.array_derivatives import ArrayDerivative
+24 from sympy.tensor.array.expressions.conv_array_to_matrix import convert_array_to_matrix
+25 from sympy import ImmutableDenseMatrix
+26 from sympy.matrices.expressions.adjoint import Adjoint
+27 from sympy.matrices.expressions.transpose import Transpose
+28 from sympy import I
+29 from sympy.matrices.expressions.inverse import Inverse
+30 from sympy.matrices.expressions.adjoint import Adjoint
+31 from sympy.core.assumptions import check_assumptions
+32 from sympy.matrices.expressions.transpose import transpose
+33 from sympy.matrices.immutable import ImmutableDenseMatrix
+34 from numpy import empty
+35 from sympy import Sum, Mul, Add, MatMul, transpose, trace
+36 from sympy.strategies.traverse import bottom_up
+37 from .applyfunc import ElementwiseApplyFunction
+38 from sympy import MatrixBase
+39 from sympy import Sum, symbols, Dummy
+40 from sympy.core.expr import ExprBuilder
+41 from sympy.core.expr import ExprBuilder
+42 from ...tensor.array.expressions.array_expressions import ArrayTensorProduct
+43 from ...tensor.array.expressions.array_expressions import ArrayContraction
+44 from sympy.matrices.expressions.slice import MatrixSlice
+45 from sympy import MatrixBase
+46 from sympy.matrices.expressions.slice import MatrixSlice
+47 
+48 Basic._constructor_postprocessor_mapping[MatrixExpr] = {
+49     "Mul": [get_postprocessor(Mul)],
+50     "Add": [get_postprocessor(Add)],
+51 }
+52 
+53 def _matrix_derivative(expr, x):
+54     from sympy.tensor.array.array_derivatives import ArrayDerivative
+55     lines = expr._eval_derivative_matrix_lines(x)
+56 
+57     parts = [i.build() for i in lines]## [STATE]i=[[A]][/STATE] [STATE]lines=[[[A]]][/STATE]
+58 
+59     from sympy.tensor.array.expressions.conv_array_to_matrix import convert_array_to_matrix
+60 
+61     parts = [[convert_array_to_matrix(j) for j in i] for i in parts]## [STATE]j=[A][/STATE] [STATE]i=[[A]][/STATE]
+62 
+63     def _get_shape(elem):
+64         if isinstance(elem, MatrixExpr):
+65             return elem.shape
+66         return 1, 1
+67 
+68     def get_rank(parts):
+69         return sum([j not in (1, None) for i in parts for j in _get_shape(i)]) ## [STATE]i=[A', A'][/STATE] [STATE]parts=[[A'], [A']][/STATE]
+70 
+71     ranks = [get_rank(i) for i in parts]## [STATE]i=[[A']][/STATE] [STATE]parts=[[[A']]][/STATE]
+72     rank = ranks[0]
+73 
+74     def contract_one_dims(parts):
+75         if len(parts) == 1:
+76             return parts[0]
+77         else:
+78             p1, p2 = parts[:2]
+79             if p2.is_Matrix:
+80                 p2 = p2.T
+81             if p1 == Identity(1):
+82                 pbase = p2
+83             elif p2 == Identity(1):
+84                 pbase = p1
+85             else:
+86                 pbase = p1*p2
+87             if len(parts) == 2:
+88                 return pbase
+89             else:
+90                 if pbase.is_Matrix:
+91                     raise ValueError("")
+92                 return pbase*Mul.fromiter(parts[2:])
+93 
+94     if rank <= 2:
+95         return Add.fromiter([contract_one_dims(i) for i in parts])
+96 
+97     return ArrayDerivative(expr, x)
+[/ANSWER]

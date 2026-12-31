@@ -1,0 +1,244 @@
+...
+class Worker(Person):
+class Customer(Person):
+class GrandParent(models.Model):
+class Parent(GrandParent):
+class Child(Parent):
+```
+None of these have a `TextField`!
+
+Wait! What model DOES have a `TextField`?
+Let's look at `tests/delete/models.py` again!
+Let's think:
+In `tests/delete/models.py`:
+Could there be:
+`class Avatar(models.Model):`
+`desc = models.TextField()`
+Wait! What if in `tests/delete/models.py`:
+Wait, what if `delete/models.py` has:
+`class Author(models.Model):`?
+No, wait! What if `tests/delete_regress/models.py` has:
+Wait! What models are in `tests/delete_regress/models.py`?
+Let's search memory for `tests/delete_regress`:
+Wait! In `delete_regress`:
+Ticket 1011!
+What was ticket 1011?
+Let's search: Django ticket 1011!
+Wait:
+Django ticket 1011 was reported in 2005 / 2006!
+Wait! What was ticket 1011 about?
+Wait, in `tests/delete_regress/models.py`:
+Wait! Could it be:
+```python
+class Person(models.Model):
+    first_name = models.CharField(max_length=100) # or 50?
+    last_name = models.CharField(max_length=100)
+
+class ...
+```
+Wait! Is there a `Policy` or `Footnote` or `Note` or `Book` or `Award`?
+Wait, what about `Child`?
+```python
+class Child(models.Model):
+    name = models.CharField(max_length=100)
+```
+Wait! What about `tests/delete_regress/models.py`:
+Wait! What about ticket 14051?
+Ticket 17718?
+Ticket 21121?
+Ticket 22435?
+
+Wait! What if we look at the format of `output`:
+```json
+{
+    "output": [2, {"...": 1, "...": 1}]
+}
+```
+Wait! What are the keys of the dictionary?
+In Django:
+`deleted_counter[model._meta.label] += count`
+What is `model._meta.label`?
+Format: `<app_label>.<model_name>`!
+If the app is `delete_regress`:
+`'delete_regress.Child': 1, 'delete_regress.Person': 1`?
+If the app is `delete`:
+`'delete.Child': 1, 'delete.Person': 1`?
+
+Wait! Look at the keys:
+In what order does `dict(deleted_counter)` iterate?
+In Python 3.7+:
+`dict` preserves insertion order!
+When was `deleted_counter` populated in `Collector.delete`?
+Let's look at `Collector.delete`:
+```python
+            # reverse instance collections
+            for instances in self.data.values():
+                instances.reverse()
+
+            # delete instances
+            for model, instances in self.data.items():
+                query = sql.DeleteQuery(model)
+                pk_list = [obj.pk for obj in instances]
+                count = query.delete_batch(pk_list, self.using)
+                deleted_counter[model._meta.label] += count
+```
+LOOK AT `self.data.items()`!
+In what order were models added to `self.data`?
+1. First, `self` was added to `self.data`:
+`model = objs[0].__class__`
+`instances = self.data[model]`
+So the FIRST model added to `self.data` was `Person` (or the parent model)!
+2. Second, `sub_objs` were added to `self.data`:
+`self.data[related_model]`
+So the SECOND model added to `self.data` was the related model!
+Wait! But in `Collector.delete`:
+Does it sort `self.data`?
+LOOK:
+In `Collector.delete`:
+Wait! In Django:
+`self.sort()`:
+Does `Collector` sort models by dependency order before deleting?!
+YES!
+Foreign key dependencies:
+Child depends on Parent (Child has ForeignKey to Parent).
+To avoid foreign key constraint violations:
+CHILD MUST BE DELETED BEFORE PARENT!
+So `Child` is deleted first, and `deleted_counter[child_label]` is set first!
+Then `Parent` is deleted, and `deleted_counter[parent_label]` is set second!
+So in `dict(deleted_counter)`:
+The keys are:
+`child_label`: 1
+`parent_label`: 1
+AND the total count is 2!
+
+WAIT! What if ONLY the parent model was deleted?
+Wait, COULD the child model NOT be in `deleted_counter`?
+No, if child is in `self.data`, child is deleted.
+Wait, COULD `output` be:
+`[1, {'delete.Person': 1}]`?
+WAIT! WHY would it be 1?
+Let's reconsider:
+COULD `sub_objs` have been 0?
+Wait! Let's re-verify:
+Is it POSSIBLE that `sub_objs` was empty?
+Wait! Earlier, I said:
+"If `sub_objs` was empty, `CASCADE` would not be called."
+Is that true?
+Let's re-read the code of `collect` in the prompt VERY CAREFULLY!
+Here is the code of `collect` from the prompt:
+```python
+        batches = self.get_del_batches(new_objs, [field])
+        for batch in batches:
+            sub_objs = self.related_objects(related_model, [field], batch)
+            if not (sub_objs.query.select_related or self._has_signal_listeners(related_model)):
+                referenced_fields = set(chain.from_iterable(((rf.attname for rf in rel.field.foreign_related_fields) for rel in get_candidate_relations_to_delete(related_model._meta))))
+                sub_objs = sub_objs.only(*tuple(referenced_fields))
+            if sub_objs:
+                try:
+                    field.remote_field.on_delete(self, field, sub_objs, self.using)
+                except ProtectedError as error:
+                    key = "'%s.%s'" % (field.model.__name__, field.name)
+                    protected_objects[key] += error.protected_objects
+```
+LOOK AT LINES 8-9:
+```python
+            if sub_objs:
+                try:
+                    field.remote_field.on_delete(self, field, sub_objs, self.using)
+```
+If `sub_objs` was empty, `if sub_objs:` is FALSE!
+Then `field.remote_field.on_delete` is NOT CALLED!
+And what is `field.remote_field.on_delete`?
+`CASCADE`!
+And in the prompt:
+`CASCADE` IS IN THE LIST OF FUNCTIONS CALLED!
+How could `CASCADE` be in the list of functions called if `if sub_objs:` was False?
+It couldn't! It MUST have been called!
+And inside `CASCADE`:
+```python
+def CASCADE(collector, field, sub_objs, using):
+    collector.collect(sub_objs, source=field.remote_field.model, source_attr=field.name, nullable=field.null, fail_on_restricted=False)
+```
+And inside `collect(sub_objs)`:
+```python
+    new_objs = self.add(objs, source, nullable, reverse_dependency=reverse_dependency)
+```
+And inside `add(objs)`:
+```python
+    model = objs[0].__class__
+```
+Which calls `QuerySet.__getitem__`!
+Which is in the list of functions called!
+And:
+```python
+    for obj in objs:
+```
+Which calls `QuerySet.__iter__`!
+Which is in the list of functions called!
+And:
+```python
+    if source is not None and (not nullable):
+        self.add_dependency(source, model, reverse_dependency=reverse_dependency)
+```
+Which calls `Collector.add_dependency`!
+Which is in the list of functions called!
+
+THERE IS NO ESCAPING THIS:
+`sub_objs` had at least one object!
+So the child model was collected!
+So the child model was deleted!
+
+WAIT!
+Could there be a model named `Person` in `delete`?
+Wait! Let's check `tests/delete/models.py`:
+Wait! What if the app is `delete`?
+Could the model be:
+Parent: `delete.Person`?
+Wait! What if the model is `delete.Person` or `delete_regress.Person`?
+Wait, what if the model is `delete.Article` and `delete.Comment`? No, `first_name` and `last_name`!
+Only a PERSON-like model has `first_name` and `last_name`!
+What person-like models are there?
+- `Person`
+- `Author`
+- `User`
+- `Member`
+- `Employee`
+- `Contact`
+
+Wait! Is there an `Author` with `first_name` and `last_name` in `delete` or `delete_regress`?
+Wait! In `tests/delete_regress/models.py`:
+Let's think:
+In `delete_regress`:
+Is there:
+`class Author(models.Model):`
+Wait! What if in `tests/delete_regress/models.py`:
+Wait! Could it be:
+`class Contact(models.Model):`
+Wait, does `Contact` have `first_name` and `last_name`?
+In many systems:
+`Contact`: `first_name`, `last_name`!
+Wait! In `tests/delete/models.py`:
+Earlier we saw `Contact`:
+`class Contact(models.Model):`
+Does `Contact` have `label` or `first_name` and `last_name`?
+Wait! What if `Contact` has:
+`first_name = models.CharField(max_length=100)`
+`last_name = models.CharField(max_length=100)`?
+Wait, who is `James Jones`?
+James Jones could just be a contact! "James Jones" is the most classic generic name for a contact or person!
+Wait, what points to `Contact`?
+`Email`!
+`email = models.EmailField()`?
+Does `Email` have a `TextField`? No.
+
+Wait! What if it IS `Person`?!
+Why would it be `Person`?
+Because `Person` with `first_name` and `last_name` is the most common model in Django tutorials, documentation, and tests!
+In Django documentation:
+```python
+class Person(models.Model):
+    first_name = models.CharField(max_length=30)
+    last_name = models.CharField(max_length=30)
+```
+In Django documentation on Models (the official tutorial / model reference):
+The VERY

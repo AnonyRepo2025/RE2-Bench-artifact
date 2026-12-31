@@ -1,0 +1,140 @@
+[THOUGHT]
+The input is a Polygon (square with corners (0,0),(0,1),(1,1),(1,0)), with expr being a list of 6 expressions, and max_degree=3.
+
+Since `poly` is a Polygon instance, it goes through the branch at line 19-21: `hp_params = hyperplane_parameters(poly)`, `facets = poly.sides`. Then `max_degree is not None`, so we go to line 46 onward.
+
+Line 50 loop: `for e in expr:` iterates over the list `[1, x, y, x*y, x**2*y, x*y**2]`, which has 6 elements. So `e` takes each of these 6 values, and `expr` stays as the list throughout.
+
+Line 70 loop: `for poly in expr:` iterates over the filtered `expr` list. Now, let's check what gets filtered at line 50-56.
+
+- e=1: decompose(1) → likely returns something; `len(_)==1 and not _.popitem()[0]` — for constant 1, decompose likely gives `{1: 1}` or similar. The check `_.popitem()[0]` is the key — for constant, key may be falsy (0/None), so 1 is added to f_expr.
+- e=x: decompose(x) — monomial, decompose likely gives `{x: 1}` or similar; key x is truthy, so first condition fails. Then `Poly(x).total_degree()=1 <= 3` → appended.
+- e=y: same, appended.
+- e=x*y: total_degree=2 <= 3 → appended.
+- e=x**2*y: total_degree=3 <= 3 → appended.
+- e=x*y**2: total_degree=3 <= 3 → appended.
+
+So f_expr = [1, x, y, x*y, x**2*y, x*y**2] — all 6 elements retained (assuming 1 passes first condition or second; even if 1 fails first, total_degree(1)=0 <=3, so appended anyway).
+
+So expr = f_expr, still 6 elements.
+
+Line 70 loop: `for poly in expr:` — poly takes each of the 6 values: 1, x, y, x*y, x**2*y, x*y**2. expr remains the list of 6.
+
+Line 78 loop: this is inside the outer `for poly in expr` loop. For each `poly`, `monoms = decompose(poly, separate=True)`. The number of monoms depends on each poly:
+- poly=1: decompose(1, separate=True) → likely `[1]` or `[S.One]` — 1 monom.
+- poly=x: `[x]` — 1 monom.
+- poly=y: `[y]` — 1 monom.
+- poly=x*y: `[x*y]` — 1 monom (single term).
+- poly=x**2*y: `[x**2*y]` — 1 monom.
+- poly=x*y**2: `[x*y**2]` — 1 monom.
+
+Each is a single monomial, so monoms has 1 element each iteration. So `monom` takes the single element value for each: 1, x, y, x*y, x**2*y, x*y**2 respectively.
+
+For the annotations, this loop runs across all iterations of the outer loop. Since each outer iteration runs the inner loop once with 1 monom, total 6 inner iterations. monoms = [[1],[x],[y],[x*y],[x**2*y],[x*y**2]] as a list per iteration (each a list of 1 element).
+
+Actually let me be careful: monoms is reassigned each outer iteration. For annotation purposes, I'll list what it is at each inner loop entry:
+- iter 1: monoms=[1], monom=1
+- iter 2: monoms=[x], monom=x
+- iter 3: monoms=[y], monom=y
+- iter 4: monoms=[x*y], monom=x*y
+- iter 5: monoms=[x**2*y], monom=x**2*y
+- iter 6: monoms=[x*y**2], monom=x*y**2
+
+For the STATE annotations:
+- Line 50: e = [1, x, y, x*y, x**2*y, x*y**2], expr = [[1, x, y, x*y, x**2*y, x*y**2]]*6 (same list each iteration)
+- Line 70: poly = [1, x, y, x*y, x**2*y, x*y**2], expr = [[1, x, y, x*y, x**2*y, x*y**2]]*6
+- Line 78: monom = [1, x, y, x*y, x**2*y, x*y**2], monoms = [[1], [x], [y], [x*y], [x**2*y], [x*y**2]]
+
+Let me format this properly.
+[/THOUGHT]
+
+[ANSWER]
+1 from functools import cmp_to_key
+2 from sympy.abc import x, y, z
+3 from sympy.core import S, diff, Expr, Symbol
+4 from sympy.core.sympify import _sympify
+5 from sympy.geometry import Segment2D, Polygon, Point, Point2D
+6 from sympy.polys.polytools import LC, gcd_list, degree_list, Poly
+7 from sympy.simplify.simplify import nsimplify
+8 from sympy.plotting.plot import Plot, List2DSeries
+9 from sympy.plotting.plot import plot3d, plot
+10 
+11 def polytope_integrate(poly, expr=None, *, clockwise=False, max_degree=None):
+12     if clockwise:
+13         if isinstance(poly, Polygon):
+14             poly = Polygon(*point_sort(poly.vertices), evaluate=False)
+15         else:
+16             raise TypeError("clockwise=True works for only 2-Polytope"
+17                             "V-representation input")
+18 
+19     if isinstance(poly, Polygon):
+20         hp_params = hyperplane_parameters(poly)
+21         facets = poly.sides
+22     elif len(poly[0]) == 2:
+23         plen = len(poly)
+24         if len(poly[0][0]) == 2:
+25             intersections = [intersection(poly[(i - 1) % plen], poly[i],
+26                                           "plane2D")
+27                              for i in range(0, plen)]
+28             hp_params = poly
+29             lints = len(intersections)
+30             facets = [Segment2D(intersections[i],
+31                                 intersections[(i + 1) % lints])
+32                       for i in range(0, lints)]
+33         else:
+34             raise NotImplementedError("Integration for H-representation 3D"
+35                                       "case not implemented yet.")
+36     else:
+37         vertices = poly[0]
+38         facets = poly[1:]
+39         hp_params = hyperplane_parameters(facets, vertices)
+40 
+41         if max_degree is None:
+42             if expr is None:
+43                 raise TypeError('Input expression must be a valid SymPy expression')
+44             return main_integrate3d(expr, facets, vertices, hp_params)
+45 
+46     if max_degree is not None:
+47         result = {}
+48         if expr is not None:
+49             f_expr = []
+50             for e in expr:## [STATE]e=[1, x, y, x*y, x**2*y, x*y**2][/STATE] [STATE]expr=[[1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2]][/STATE]
+51                 _ = decompose(e)
+52                 if len(_) == 1 and not _.popitem()[0]:
+53                     f_expr.append(e)
+54                 elif Poly(e).total_degree() <= max_degree:
+55                     f_expr.append(e)
+56             expr = f_expr
+57 
+58         if not isinstance(expr, list) and expr is not None:
+59             raise TypeError('Input polynomials must be list of expressions')
+60 
+61         if len(hp_params[0][0]) == 3:
+62             result_dict = main_integrate3d(0, facets, vertices, hp_params,
+63                                            max_degree)
+64         else:
+65             result_dict = main_integrate(0, facets, hp_params, max_degree)
+66 
+67         if expr is None:
+68             return result_dict
+69 
+70         for poly in expr:## [STATE]poly=[1, x, y, x*y, x**2*y, x*y**2][/STATE] [STATE]expr=[[1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2], [1, x, y, x*y, x**2*y, x*y**2]][/STATE]
+71             poly = _sympify(poly)
+72             if poly not in result:
+73                 if poly.is_zero:
+74                     result[S.Zero] = S.Zero
+75                     continue
+76                 integral_value = S.Zero
+77                 monoms = decompose(poly, separate=True)
+78                 for monom in monoms:## [STATE]monom=[1, x, y, x*y, x**2*y, x*y**2][/STATE] [STATE]monoms=[[1], [x], [y], [x*y], [x**2*y], [x*y**2]][/STATE]
+79                     monom = nsimplify(monom)
+80                     coeff, m = strip(monom)
+81                     integral_value += result_dict[m] * coeff
+82                 result[poly] = integral_value
+83         return result
+84 
+85     if expr is None:
+86         raise TypeError('Input expression must be a valid SymPy expression')
+87 
+88     return main_integrate(expr, facets, hp_params)
+[/ANSWER]

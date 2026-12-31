@@ -1,0 +1,150 @@
+Alright, let's walk through this step by step.
+
+We have the output of `dmp_zz_wang_hensel_lifting`:
+```
+[
+    [
+        [1],
+        [1, 0]
+    ],
+    [
+        [1],
+        [-1, 0]
+    ]
+]
+```
+
+This looks like two polynomials `H` in a multivariate form, coefficients reversed (list from lowest degree to highest degree term in inner list form, due to dense representation in SymPy).
+
+We trace the function's return: It returns `H` only if `dmp_expand(H, u, K) == f`.  
+Otherwise, raises `ExtraneousFactors`.
+
+Given `H` is length 2 — in the function, the loop starts with `H = list(H)`.  
+At the end of the main loops, their H is the return value.  
+That means the given output is indeed the final H.
+
+Let's deduce parameters:
+
+### Step 1 – Identify `u` and `K`.
+
+From the nested list structure:
+Output H is:
+```
+[
+  [ [1], [1,0] ],
+  [ [1], [-1,0] ]
+]
+```
+
+The format: each polynomial is a list of coefficients in decreasing order of degree in the main variable; but internal lists are coefficients w.r.t next variable. Each inner list `[1]` or `[1, 0]` suggests univariate in last variable or constant.
+
+If `u=1`, then `w=0`. Degrees in variable? Actually:
+
+For `u=1`, polynomial has only one variable, representation is list of integers (or K elements) in descending degree. But here still nested: means `u>=2`? Wait: At `u=1`, last nested list length is number of coefficients (each int), but here we see double nesting → If u=1, dmp is list of ints — no that's u=0? No.
+
+Let's check simple: In SymPy dense representation:
+
+- u=0: a single coefficient (int or domain element)
+- u=1: list of ints (coeffs in x0)
+- u=2: list of lists (coeffs in x1 are lists of coeffs in x0)
+
+Here output is `[ [ [1], [1,0] ], ...]`→ triple nested `[]` → means u=2? Let's see: `H` at final is list of polys, each poly triple nested. Poly `[[1],[1,0]]` has length 2 (degree 1 in first variable), each coeff is list length 1 or 2 → means `u=2`.
+
+So u=2, thus v=1 at top level.
+
+---
+
+Check degrees:
+
+`H[0] = [[1],[1,0]]` — highest degree term in x1 is `[1,0]` corresponds to coeff for x1^1 in x1 of degree 1? Wait indexing: in `dmp`, list is highest degree first. So for u=2: H[0] has 2 elements: degree in x1 is 1 (since length 2), and each element is poly in x0: first `[1]` is constant 1, second `[1,0]` is poly `x0+0` i.e., `x0`.
+
+So H[0] = 1*(x1^1? wait actually ordering): The list index 0 corresponds to highest degree term. Length 2 → degree in x1 = 1. Coeff for x1^1 = `[1]` → constant 1. Coeff for x1^0 = `[1,0]` → poly x0.
+
+So H[0] = x1 + x0.
+
+Similarly H[1] = [[1],[-1,0]] → x1 - x0.
+
+Thus H = [x1 + x0, x1 - x0].
+
+---
+
+### Step 2 – Determine f.
+
+`f = dmp_expand(H, u=2, K)` = product of H[0] and H[1] = (x1+x0)(x1-x0) = x1^2 - x0^2.
+
+Dense representation in u=2: highest degree first in x1: degree 2 term x1^2 coefficient is [1]; degree 1 term is 0 → [] or [0]; degree 0 term is -x0^2 → coeff in x0: -x0^2 is `[-1,0,0]` in descending? Let's check:
+
+x0^2 coeff = -1, x0^1=0, x0^0=0 → in dense u=1: coefficients highest degree first: [-1, 0, 0]? Wait careful: -x0^2 in u=1 dense is [-1,0,0] (descending). Good.
+
+So f = [ [1], [], [-1,0,0] ]? But need to strip zeros: actually empty list [] means zero poly in x0. We should represent zero coeff as [] in u=1? In dense format zero poly in u=1 is []? Or maybe [0]? Actually in examples: dmp_zero(u,K) returns nested empty lists? Let's check: dmp_zero(1,K) should be []. But SymPy internally: dmp_zero(u) = [] if u=0 returns 0; for u>0 returns [dmp_zero(u-1)]. So dmp_zero(1) = [[]]? Wait no: For u=1, dmp_zero(1,K) is [[]]? That doesn't seem right—maybe it's [] after strip? Actually check function: dmp_zero(u,K) = [] if u=0 else [dmp_zero(u-1,K)]. So u=1: [dmp_zero(0)] = [0] if K element? Let's not get lost: We can just leave zero coeff as [] maybe not necessary to guess exact representation if we’re constructing plausible input.
+
+Given output is final H only, possible that f input is the expanded product.
+
+---
+
+### Step 3 – Guess plausible minimal parameters making output possible.
+
+K is likely ZZ (integers). p probably a prime, since Hensel lifting. The A list and LC are needed in computation but initial could be derived from f=product.
+
+Given H initial passed in must expand to f, and after lifting process unchanged? Actually lifting transforms H, but final equals target. Maybe initial H differs and gets modified, ending in given H. But for predicting input, forcing f= x1^2 - x0^2 and initial H=[[x0+1?]]? This is tricky because without full simulation, safest is to assume minimal data leads to this output: Maybe initial H is already the output, and f is product, A empty or trivial so no changes happen. Testing: If A is of length 1, then loop `for i,a in enumerate(reversed(A[1:]))` does nothing, thus S=[f]. Then main loop j in range(2,n+2): if n=1, loop empty. So H unchanged, gets returned if expand == f. So minimal: n=1 → len(A)=1. So A=[something]. Also d=max degree list excluding first?
+
+For f=x1^2-x0^2 in u=2: degrees in x1=2, in x0: For term x1^2: deg in x0=0, for term x1^0: deg in x0=2. So degree_list = (2,2). d = max(degree_list[1:]) = 2.
+
+`LC` probably leading coeffs of H: H[0] leading coeff in x1: [1] → LC[0]=[1] (constant 1 poly in x0); H[1] leading coeff = [1] also.
+
+Also a in A used: but loop over A skipped if n=1. So a can be anything, maybe A=[0] for simplicity.
+
+p: might be 2 or 3, doesn't matter since no modifications. u=2.
+
+K=ZZ.
+
+---
+
+Given no changes in H, initial H = output H. f = expand(H) = x1^2 - x0^2.
+
+---
+
+### Step 4 – Construct structured input.
+
+f: u=2 dense:  
+x1^2 term: coeff [1]  
+x1^1 term: zero → []  
+x1^0 term: -x0^2 coeff = [-1,0,0]
+
+So f = [ [1], [], [-1,0,0] ].
+
+H: given output as list: [ [[1],[1,0]], [[1],[-1,0]] ].
+
+LC: [ [1], [1] ] (leading coeffs of H elements).
+
+A: choose [0] length1.
+
+p: small prime like 3.
+
+u: 2.
+
+K: ZZ (maybe string "ZZ"? JSON representation?? The structure wants value for K, probably questionable in JSON—but maybe fill as "ZZ").
+
+---
+
+We fill the structure accordingly.
+
+Final answer:
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "f": [[1], [], [-1, 0, 0]],
+        "H": [[[1], [1, 0]], [[1], [-1, 0]]],
+        "LC": [[1], [1]],
+        "A": [0],
+        "p": 3,
+        "u": 2,
+        "K": "ZZ"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

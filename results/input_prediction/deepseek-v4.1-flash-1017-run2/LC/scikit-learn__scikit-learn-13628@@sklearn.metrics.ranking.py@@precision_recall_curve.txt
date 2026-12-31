@@ -1,0 +1,88 @@
+Let me simulate step by step.
+
+The function computes precision, recall, and thresholds from `_binary_clf_curve()`.
+
+From the output:
+- precision array: `[1. 1. 1. 1. 1.]` (after the function appends 1 at end, this suggests earlier precision array was also 1s until the last real point, then appended 1).
+- recall array: `[1. 0.85714286 0.57142857 0.28571429 0.]`. This represents recall values in decreasing order (from the reversed slice). The original `tps / tps[-1]` before slicing would be increasing; after slice reversed, recall starts at max possible (which should be 1 since first is 1.0) and decreases.
+
+Let's figure out actual tps and fps.
+
+Recall values after slice:
+Originally recall before slice is increasing from first to last index = tps / tps[-1]. Then reversed gives decreasing.
+
+The recall values we see after function return are:
+[1., 0.85714286, 0.57142857, 0.28571429, 0.].  
+6/7 = 0.85714286, 4/7 = 0.57142857, 2/7 = 0.28571429, 0.
+
+So tps[-1] = total positives = 7. The recall values after reversing: recall values before reverse are [0., 0.28571429, 0.57142857, 0.85714286, 1.]? Wait recall before reversal should be array ending with 1 at last index. After slice ± reverse, the array is recall descending from 1 to 0.
+
+The threshold array returned: `[0.5 0.6 0.9 1. ]` (4 values). The recall has 5 values after append 0, so before append there were 4 values, so before reversal slice (last_ind to None step -1), there were 4 recall values. That means number of thresholds = 4.
+
+Thresholds: 0.5, 0.6, 0.9, 1. These are the unique scores in descending order at which the curve changes.
+
+Let's reconstruct _binary_clf_curve:
+
+We have threshold_idxs length = 4 → distinct values among probas_pred: 4 distinct scores (or last index also counted if not in distinct). threshold_idxs ends with y_true.size-1, so final threshold includes the lowest score's index too.
+
+Scores sorted descending: we get 4 thresholds: 1.0, 0.9, 0.6, 0.5 (in descending from argsort). Wait threshold array is ascending order in output because thresholds[sl] reversed slice, since sl = slice(last_ind, None, -1), reversing threshold order. So original thresholds from _binary_clf_curve (before return) descending: Actually in _binary_clf_curve thresholds returned y_score[threshold_idxs] where y_score sorted descending → thresholds will be descending. After function's reverse, they appear ascending. So the sorted threshold array from binary_clf_curve is [1.0, 0.9, 0.6, 0.5]. In output after reverse: [0.5, 0.6, 0.9, 1.0].
+
+So unique scores: 1.0, 0.9, 0.6, 0.5.
+
+We need tps at each threshold_idxs to match recall before reverse.
+
+Let’s find recall before reverse: After reversing we have recall[0]=1 → that's tps[-1]/tps[-1] from last index. Before reversal, recall[last]=1, recall array before reverse is [0., 0.28571429, 0.57142857, 0.85714286, 1.]? Wait that's 5 values—but before function append 0, there were 4 values in recall? No: precision and recall before append both length = len(thresholds)=4. Then function appends 1 to precision and 0 to recall. The returned recall has length 5 with last element 0.
+
+So recall returned: [r0, r1, r2, r3, 0.] but r0=1, r1=0.857, r2=0.571, r3=0.285, r4=0. That means before append, recall was [1., 0.85714286, 0.57142857, 0.28571429]. Those are already reversed. So before reversal (i.e. after division tps/tps[-1]) recall was increasing: reverse of [1.,0.857,0.571,0.285] is [0.285,0.571,0.857,1].
+
+So actual recall values (before reversal, in original threshold order descending scores) were: [0.28571429, 0.57142857, 0.85714286, 1.].
+
+Check: tps[-1]=7. So tps at thresholds:  
+tps1=2 → 2/7=0.2857  
+tps2=4 → 4/7=0.5714  
+tps3=6 → 6/7=0.8571  
+tps4=7 → 7/7=1.
+
+So tps array = [2,4,6,7] at thresholds descending [1.0, 0.9, 0.6, 0.5]. That fits: threshold 1.0 includes only top 2 positives, threshold 0.9 includes 4 positives, etc.
+
+Precision all 1's means fps=0 at all thresholds. That means all top predictions up to each threshold are true positives. So no false positives before each threshold. That suggests the first N predictions by score are all positive until threshold 0.5 includes all positives—then fps=0 at all cut points means every instance above threshold is positive. But if fps=0 at threshold 0.5, and recall=1 at that point means we've included all positives; and no negatives above 0.5? This would mean data has exactly 7 positives and negatives with lower scores than 0.5.
+
+Let's check: At threshold 1.0, top 2 instances all positive → tps=2, fps=0. At 0.9, top 4 positive, fps=0. At 0.6, top 6 positive, fps=0. At 0.5, top 7 positive, fps=0.
+
+So y_true: positives = 7. Negatives have scores < 0.5.
+
+The sample has total N = number of scores. Scores values: 1.0 (twice?), 0.9 (twice?), 0.6 (twice?), 0.5 (once?), and negatives with scores <0.5. But we must match unique scores: only 4 unique among all samples? Wait threshold_idxs length=4 means only 4 unique scores in entire y_score. That means all instances have scores in {1.0, 0.9, 0.6, 0.5}. If negatives exist with scores <0.5? But then they'd have dif score and threshold_idxs would include index of last element (lowest score) so total distinct values would be 5 maybe. But we have only 4 thresholds: so last threshold is lowest unique score = 0.5. So negatives also have score 0.5? That means 0.5 score group has both positives and negatives? But fps=0 at threshold 0.5 requires all with score >=0.5 are positive. So all with score 0.5 are positive too? Then where are negatives? They must have scores below 0.5? But then they'd appear in threshold array as final threshold <0.5. But we have min threshold 0.5. That means no scores below 0.5. So no negatives.
+
+But if no negatives, precision undefined except fps=0 so precision=1 fine. But then type_of_target would be binary with only class 1 positive? classes array: if y_true all 1's, then classes=[1], allowed case in _binary_clf_curve (pos_label=None and classes=[1] is allowed → pos_label=1.0). Then y_true==pos_label all True. Then tps=stable_cumsum(all ones) → tps at each threshold = number of samples seen so far. fps=1+threshold_idxs-tps=0 always (since threshold_idxs = tps-1). That yields precision=1 always, recall = cumsum / total = fraction seen. But we have total positives = 7 (tps[-1]=7). That means N=7 samples. Thresholds: 4 distinct scores among 7 samples. Need tps progression: [2,4,6,7] → so counts per score group: score 1.0 has 2 samples, score 0.9 has 2 samples (total 4), score 0.6 has 2 samples (total 6), score 0.5 has 1 sample (total 7). Scores descending: [1.0,1.0,0.9,0.9,0.6,0.6,0.5].
+
+Let's check _binary_clf_curve:
+
+y_true all 1's (only class 1), pos_label=1.0 default. y_true==pos_label all True.
+
+Scores: given above. Sorted descending: same order. tps = cumsum([1,1,1,1,1,1,1]) = [1,2,3,4,5,6,7]. threshold_idxs: indices where score changes: at idx 1 (1.0→0.9), idx 3 (0.9→0.6), idx 5 (0.6→0.5), plus last idx 6: so threshold_idxs=[1,3,5,6].
+
+tps[threshold_idxs] = [2,4,6,7] matches! recall=tps/tps[-1]=[2/7,4/7,6/7,1] → reversed [1,6/7,4/7,2/7] matches [1,0.857,0.571,0.285] then append 0 → matches.
+
+precision: fps=1+threshold_idxs-tps = [1+1-2, 1+3-4, 1+5-6, 1+6-7] = [0,0,0,0]; precision=tps/(tps+fps)=[2/2,4/4,6/6,7/7]=[1,1,1,1], then append 1.
+
+thresholds=y_score[threshold_idxs]=[0.9,0.6,0.5,0.5]? Wait careful: y_score sorted descending: [1.0,1.0,0.9,0.9,0.6,0.6,0.5]. threshold_idxs=[1,3,5,6] → values: y_score[1]=1.0, y_score[3]=0.9, y_score[5]=0.6, y_score[6]=0.5 → so [1.0,0.9,0.6,0.5]. Then reverse→[0.5,0.6,0.9,1.0] matches output.
+
+So y_true should be all 1's, length 7; probas_pred length 7 = [1.0,1.0,0.9,0.9,0.6,0.6,0.5]. But wait order matters? Input doesn't need sorted, but _binary_clf_curve sorts anyway. We just need those values.
+
+pos_label default None; sample_weight None.
+
+So final input: y_true = [1,1,1,1,1,1,1], probas_pred = [1.0,1.0,0.9,0.9,0.6,0.6,0.5]. kwargs pos_label=None, sample_weight=None.
+
+[INPUT]
+{
+    "self": {},
+    "args": {
+        "y_true": [1, 1, 1, 1, 1, 1, 1],
+        "probas_pred": [1.0, 1.0, 0.9, 0.9, 0.6, 0.6, 0.5]
+    },
+    "kwargs": {
+        "pos_label": null,
+        "sample_weight": null
+    }
+}
+[/INPUT]

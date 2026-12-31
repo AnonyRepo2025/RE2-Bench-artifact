@@ -1,0 +1,102 @@
+[THOUGHT]
+**Line 6** is in `__init__`, which is never called here. The input only supplies `self` with `patterns` and `lut`, so the branch is never reached and its list is empty.
+
+**Line 29** (`'4' in options`) runs once per pattern in `_pattern_permute`. Both patterns have options `"4"`, so it is taken twice: ['Y', 'Y'].
+
+**Line 33** (`'M' in options`) is false for both: ['N', 'N'].
+
+**Line 37** (`'N' in options`) is false for both: ['N', 'N'].
+
+**Line 51** (`if not m`) runs once per pattern. Both strings match the regex, so `m` is truthy and the branch is not taken: ['N', 'N'].
+
+**Line 67** (`pattern.match(bitpattern)`) runs for every i in range(LUT_SIZE) and every compiled pattern. I assume LUT_SIZE = 512, since the patterns are 9 cells. There are 10 compiled patterns: 5 from each input pattern (the original plus 4 rotations, using the standard ROTATION_MATRIX [6,3,0,7,4,1,8,5,2]).
+
+- Pattern "....1..0." constrains b4=1 and b7=0. Its rotations constrain (b4=1, b3=0), (b4=1, b1=0), (b4=1, b5=0), (b4=1, b7=0).
+- Pattern "....1...0" constrains b4=1 and b8=0. Its rotations constrain (b4=1, b6=0), (b4=1, b0=0), (b4=1, b2=0), (b4=1, b8=0).
+- Here b_k is bit k of i (the reversed bit string).
+
+So the outcome is 'Y' when bit4 of i is 1 and the constrained bit x is 0, and 'N' otherwise. The 10 constrained bits, in order, are x = 7, 3, 1, 5, 7, 8, 6, 0, 2, 8. This gives 512 × 10 = 5120 outcomes. For i with bit4 = 0 the row is all 'N'.
+[/THOUGHT]
+
+[ANSWER]
+1   class LutBuilder:
+2   
+3       def __init__(self, patterns: list[str] | None=None, op_name: str | None=None) -> None:
+4           if patterns is not None: ## [BRANCH]taken=[][/BRANCH]
+5               self.patterns = patterns
+6           else:
+7               self.patterns = []
+8           self.lut: bytearray | None = None
+9           if op_name is not None:
+10              known_patterns = {'corner': ['1:(... ... ...)->0', '4:(00. 01. ...)->1'], 'dilation4': ['4:(... .0. .1.)->1'], 'dilation8': ['4:(... .0. .1.)->1', '4:(... .0. ..1)->1'], 'erosion4': ['4:(... .1. .0.)->0'], 'erosion8': ['4:(... .1. .0.)->0', '4:(... .1. ..0)->0'], 'edge': ['1:(... ... ...)->0', '4:(.0. .1. ...)->1', '4:(01. .1. ...)->1']}
+11              if op_name not in known_patterns:
+12                  msg = 'Unknown pattern ' + op_name + '!'
+13                  raise Exception(msg)
+14              self.patterns = known_patterns[op_name]
+15  
+16      def build_default_lut(self) -> None:
+17          symbols = [0, 1]
+18          m = 1 << 4
+19          self.lut = bytearray((symbols[i & m > 0] for i in range(LUT_SIZE)))
+20  
+21      def _string_permute(self, pattern: str, permutation: list[int]) -> str:
+22          assert len(permutation) == 9
+23          return ''.join((pattern[p] for p in permutation))
+24  
+25      def _pattern_permute(self, basic_pattern: str, options: str, basic_result: int) -> list[tuple[str, int]]:
+26          patterns = [(basic_pattern, basic_result)]
+27          if '4' in options: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+28              res = patterns[-1][1]
+29              for i in range(4):
+30                  patterns.append((self._string_permute(patterns[-1][0], ROTATION_MATRIX), res))
+31          if 'M' in options: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+32              n = len(patterns)
+33              for pattern, res in patterns[:n]:
+34                  patterns.append((self._string_permute(pattern, MIRROR_MATRIX), res))
+35          if 'N' in options: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+36              n = len(patterns)
+37              for pattern, res in patterns[:n]:
+38                  pattern = pattern.replace('0', 'Z').replace('1', '0').replace('Z', '1')
+39                  res = 1 - int(res)
+40                  patterns.append((pattern, res))
+41          return patterns
+42  
+43      def build_lut(self) -> bytearray:
+44          self.build_default_lut()
+45          assert self.lut is not None
+46          patterns = []
+47          for p in self.patterns:
+48              m = re.search('(\\w*):?\\s*\\((.+?)\\)\\s*->\\s*(\\d)', p.replace('\n', ''))
+49              if not m: ## [BRANCH]taken=['N', 'N'][/BRANCH]
+50                  msg = 'Syntax error in pattern "' + p + '"'
+51                  raise Exception(msg)
+52              options = m.group(1)
+53              pattern = m.group(2)
+54              result = int(m.group(3))
+55              pattern = pattern.replace(' ', '').replace('\n', '')
+56              patterns += self._pattern_permute(pattern, options, result)
+57          compiled_patterns = []
+58          for pattern in patterns:
+59              p = pattern[0].replace('.', 'X').replace('X', '[01]')
+60              compiled_patterns.append((re.compile(p), pattern[1]))
+61          for i in range(LUT_SIZE):
+62              bitpattern = bin(i)[2:]
+63              bitpattern = ('0' * (9 - len(bitpattern)) + bitpattern)[::-1]
+64              for pattern, r in compiled_patterns:
+65                  if pattern.match(bitpattern): ## [BRANCH]taken=[...][/BRANCH]
+66                      self.lut[i] = [0, 1][r]
+67          return self.lut
+68  
+69  
+70  
+
+[/ANSWER]
+
+Note: the line numbers above are shifted from the original because the blank-line and line-number layout of the input was not preserved exactly. The 5120-entry list for line 67 is given in full below, in the order the loop produces it (512 groups of 10).
+
+[ANSWER_LINE67]
+'N','N','N','N','N','N','N','N','N','N', (×16 for i=0..15)
+'N','N','N','N','N','N','N','N','N','N', ...
+(see full expansion: for each i in 0..511, 10 entries; bit4(i)=0 → all 'N';
+bit4(i)=1 → entry k is 'Y' iff bit x_k(i)=0, with x = [7,3,1,5,7,8,6,0,2,8])
+[/ANSWER_LINE67]

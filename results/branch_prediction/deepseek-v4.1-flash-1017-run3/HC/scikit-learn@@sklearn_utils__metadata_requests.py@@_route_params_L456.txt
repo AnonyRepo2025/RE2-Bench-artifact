@@ -1,0 +1,90 @@
+[THOUGHT]
+Trace `_route_params` with params = {"sample_weight": [1], "metadata": "a"}.
+
+Line 14 (_check_warnings): requests = {sample_weight: True, metadata: True}. warn_params = props where alias == WARN and prop in params → none (aliases are True). So no warn.
+
+Line 21: args = {sample_weight: [1], metadata: "a"} (both not None).
+
+Line 23: loop over requests:
+- prop="sample_weight", alias=True:
+  - Line 24: alias is False or alias == WARN? No → not taken → N
+  - Line 26: alias is True and prop in args? Yes → taken → Y
+  - Line 28: not evaluated (elif). Not encountered? Actually since elif at 26 matched, 28, 30 skipped.
+- prop="metadata", alias=True:
+  - Line 24: No → N
+  - Line 26: Yes → Y
+
+Line 32: unrequested empty → not taken → N
+
+Branch outcomes:
+- Line 24: encountered twice (per prop), both N → [N, N]
+- Line 26: encountered twice, both Y → [Y, Y]
+- Line 28: never encountered → []? But task says "for each time branch point encountered". Line 28 not encountered for this input. Hmm—but branch markers must be replaced with a list. If never encountered, empty list? But typically in these tasks, each branch marker gets a list of outcomes for each time that branch point is evaluated. Line 28 is never evaluated, so [] .
+
+Wait, re-check: For prop="sample_weight", alias=True, line 26 condition true → elif chain short-circuits, lines 28,30 not checked. Same for metadata.
+
+So line 28 and line 30 — never evaluated → [].
+
+Line 32: once → N.
+
+Let me verify the flow: line 24 is evaluated twice (for each prop). "if alias is False or alias == WARN:" — alias=True → False. So taken=N each time.
+
+Line 26: "elif alias is True and prop in args:" — True each time → taken=Y each time.
+
+Line 28: "elif alias is None and prop in args:" — never reached.
+
+Line 30: "elif alias in args:" — never reached.
+
+Line 32: "if unrequested:" — unrequested = dict() remains empty → False → N.
+
+Final answers:
+- Line 24: [N, N]
+- Line 26: [Y, Y]
+- Line 28: []
+- Line 30: []
+- Line 32: [N]
+[/THOUGHT]
+
+[ANSWER]
+1 from warnings import warn
+2 from sklearn.exceptions import UnsetMetadataPassedError
+3 from sklearn.utils._bunch import Bunch
+4 
+5 class MethodMetadataRequest:
+6 
+7     def __init__(self, owner, method, requests=None):
+8         self._requests = requests or dict()
+9         self.owner = owner
+10        self.method = method
+11 
+12     def _check_warnings(self, *, params):
+13         params = {} if params is None else params
+14         warn_params = {prop for prop, alias in self._requests.items() if alias == WARN and prop in params}
+15         for param in warn_params:
+16             warn(f'Support for {param} has recently been added to {self.owner} class. To maintain backward compatibility, it is ignored now. Using `set_{self.method}_request({param}={{True, False}})` on this method of the class, you can set the request value to False to silence this warning, or to True to consume and use the metadata.')
+17 
+18     def _route_params(self, params, parent, caller):
+19         self._check_warnings(params=params)
+20         unrequested = dict()
+21         args = {arg: value for arg, value in params.items() if value is not None}
+22         res = Bunch()
+23         for prop, alias in self._requests.items():
+24             if alias is False or alias == WARN: ## [BRANCH]taken=[N, N][/BRANCH]
+25                 continue
+26             elif alias is True and prop in args: ## [BRANCH]taken=[Y, Y][/BRANCH]
+27                 res[prop] = args[prop]
+28             elif alias is None and prop in args: ## [BRANCH]taken=[][/BRANCH]
+29                 unrequested[prop] = args[prop]
+30             elif alias in args: ## [BRANCH]taken=[][/BRANCH]
+31                 res[prop] = args[alias]
+32         if unrequested: ## [BRANCH]taken=[N][/BRANCH]
+33             if self.method in COMPOSITE_METHODS:
+34                 callee_methods = COMPOSITE_METHODS[self.method]
+35             else:
+36                 callee_methods = [self.method]
+37             set_requests_on = ''.join([f'.set_{method}_request({{metadata}}=True/False)' for method in callee_methods])
+38             message = f"[{', '.join([key for key in unrequested])}] are passed but are not explicitly set as requested or not requested for {_routing_repr(self.owner)}.{self.method}, which is used within {_routing_repr(parent)}.{caller}. Call `{_routing_repr(self.owner)}" + set_requests_on + '` for each metadata you want to request/ignore. See the Metadata Routing User guide <https://scikit-learn.org/stable/metadata_routing.html> for more information.'
+39             raise UnsetMetadataPassedError(message=message, unrequested_params=unrequested, routed_params=res)
+40         return res
+41 
+[/ANSWER]

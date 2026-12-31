@@ -1,0 +1,158 @@
+[THOUGHT]
+Let's trace step by step.
+
+Function call: polytope_integrate(poly=Polygon(...), expr=[1,'x','y','x*y','x**2*y','x*y**2'], clockwise=False (default), max_degree=3)
+
+Line 14: `if clockwise:` → False → not taken → ['N']
+
+Line 21: `if isinstance(poly, Polygon):` → poly is Polygon → True → ['Y']
+hp_params = hyperplane_parameters(poly)
+facets = poly.sides
+
+Line 48: `if max_degree is not None:` → max_degree=3 → True → ['Y']
+
+Line 50: `if expr is not None:` → expr is a list → True → ['Y']
+
+Loop over expr: for e in expr:
+- e=1: decompose(1) → length? skip details, branch at line 54: `if len(_) == 1 and not _.popitem()[0]` — let's think: decompose(1) likely returns {(): 1} or something. `_.popitem()[0]` is the key, which for constant is probably empty tuple → falsy → `not False`? Wait empty tuple is falsy → not () = True, len(_)==1 → likely True → taken → ['Y'] for e=1
+- e='x': decompose(x) → monom (x,) maybe? key (x,)? That's truthy → not taken → ['N'] at line 54. Then line 56: `elif Poly(e).total_degree() <= max_degree:` degree 1 <= 3 → True → ['Y']
+- e='y': same as x: line 54 → 'N', line 56 → 'Y'
+- e='x*y': decompose → key (x,y)? truthy → line 54 'N', line 56: degree 2 <= 3 → 'Y'
+- e='x**2*y': line 54 'N', line 56: degree 3 <= 3 → 'Y'
+- e='x*y**2': line 54 'N', line 56: degree 3 <= 3 → 'Y'
+
+So line 54 outcomes: ['Y','N','N','N','N','N'] (6 times)
+Line 56 outcomes: 5 times (for non-constant, after line 54 not taken): ['Y','Y','Y','Y','Y']
+
+Line 60: `if not isinstance(expr, list) and expr is not None:` → expr is list → not isinstance → False → False and ... → False → not taken → ['N']
+
+Line 63: `if len(hp_params[0][0]) == 3:` → hp_params for Polygon 2D — hyperplane_parameters returns list of (normal, constant) for each side. hp_params[0] is (normal, constant) where normal is 2D → hp_params[0][0] length 2 → not 3 → False → line 63 'N'
+Line 66 else: taken → 'Y'
+
+Line 69: `if expr is None:` → expr not None → False → no branch annotation here (no marker).
+
+Loop for poly in expr: (6 iterations)
+Line 74: `if poly not in result:` → initially result={}, so first time True, then after adding, for next different poly True (since different keys). All 6 are distinct → all True → ['Y','Y','Y','Y','Y','Y']
+Line 75: `if poly.is_zero:` → for e=1 → 1 is not zero → False → 'N'; for x → not zero → 'N'; y → 'N'; x*y → 'N'; x**2*y → 'N'; x*y**2 → 'N' → all 'N'
+
+Line 87: `if expr is None:` → reached only if max_degree is None? No, we already returned at line 85 inside max_degree block. So lines 87-90 not executed.
+
+Final:
+Line 14: N
+Line 15: not executed (since clockwise False, we skip entire if block) — wait, line 15 is inside if clockwise: block. Since line 14 is False, lines 15-19 are skipped. So how to annotate? The branch markers are on lines 15, 17 but they are never reached. Hmm — the instructions say "For each time that branch point is encountered during execution". If not encountered, what to do? Probably leave as empty list or nothing? Looking at example, all branches were encountered. For unreached ones, maybe we should put empty list []? Or just skip? The instruction says replace ?? with list for each time branch point is encountered. If never encountered, list is empty []. I'll use empty list.
+
+Similarly line 24, 35, 38 are in elif/else of line 21 — not reached since line 21 is True. So line 24, 35, 38 not encountered → [].
+
+So:
+Line 14: ['N']
+Line 15: [] (not reached)
+Line 17: [] (not reached)
+Line 21: ['Y']
+Line 24: [] (not reached)
+Line 35: [] (not reached)
+Line 38: [] (not reached)
+Line 44: not reached (inside else of line 38)
+Line 48: ['Y']
+Line 50: ['Y']
+Line 54: ['Y','N','N','N','N','N']
+Line 56: ['Y','Y','Y','Y','Y']
+Line 60: ['N']
+Line 63: ['N']
+Line 66: ['Y']
+Line 74: ['Y','Y','Y','Y','Y','Y']
+Line 75: ['N','N','N','N','N','N']
+[/THOUGHT]
+
+[ANSWER]
+1 from functools import cmp_to_key
+2 from sympy.abc import x, y, z
+3 from sympy.core import S, diff, Expr, Symbol
+4 from sympy.core.sympify import _sympify
+5 from sympy.geometry import Segment2D, Polygon, Point, Point2D
+6 from sympy.polys.polytools import LC, gcd_list, degree_list, Poly
+7 from sympy.simplify.simplify import nsimplify
+8 from sympy.plotting.plot import Plot, List2DSeries
+9 from sympy.plotting.plot import plot3d, plot
+10 
+11 
+12 
+13 def polytope_integrate(poly, expr=None, *, clockwise=False, max_degree=None):
+14     if clockwise: ## [BRANCH]taken=['N'][/BRANCH]
+15         if isinstance(poly, Polygon): ## [BRANCH]taken=[][/BRANCH]
+16             poly = Polygon(*point_sort(poly.vertices), evaluate=False)
+17         else: ## [BRANCH]taken=[][/BRANCH]
+18             raise TypeError("clockwise=True works for only 2-Polytope"
+19                             "V-representation input")
+20 
+21     if isinstance(poly, Polygon): ## [BRANCH]taken=['Y'][/BRANCH]
+22         hp_params = hyperplane_parameters(poly)
+23         facets = poly.sides
+24     elif len(poly[0]) == 2: ## [BRANCH]taken=[][/BRANCH]
+25         plen = len(poly)
+26         if len(poly[0][0]) == 2:
+27             intersections = [intersection(poly[(i - 1) % plen], poly[i],
+28                                           "plane2D")
+29                              for i in range(0, plen)]
+30             hp_params = poly
+31             lints = len(intersections)
+32             facets = [Segment2D(intersections[i],
+33                                 intersections[(i + 1) % lints])
+34                       for i in range(0, lints)]
+35         else: ## [BRANCH]taken=[][/BRANCH]
+36             raise NotImplementedError("Integration for H-representation 3D"
+37                                       "case not implemented yet.")
+38     else: ## [BRANCH]taken=[][/BRANCH]
+39         vertices = poly[0]
+40         facets = poly[1:]
+41         hp_params = hyperplane_parameters(facets, vertices)
+42 
+43         if max_degree is None:
+44             if expr is None: ## [BRANCH]taken=[][/BRANCH]
+45                 raise TypeError('Input expression must be a valid SymPy expression')
+46             return main_integrate3d(expr, facets, vertices, hp_params)
+47 
+48     if max_degree is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+49         result = {}
+50         if expr is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+51             f_expr = []
+52             for e in expr:
+53                 _ = decompose(e)
+54                 if len(_) == 1 and not _.popitem()[0]: ## [BRANCH]taken=['Y','N','N','N','N','N'][/BRANCH]
+55                     f_expr.append(e)
+56                 elif Poly(e).total_degree() <= max_degree: ## [BRANCH]taken=['Y','Y','Y','Y','Y'][/BRANCH]
+57                     f_expr.append(e)
+58             expr = f_expr
+59 
+60         if not isinstance(expr, list) and expr is not None: ## [BRANCH]taken=['N'][/BRANCH]
+61             raise TypeError('Input polynomials must be list of expressions')
+62 
+63         if len(hp_params[0][0]) == 3: ## [BRANCH]taken=['N'][/BRANCH]
+64             result_dict = main_integrate3d(0, facets, vertices, hp_params,
+65                                            max_degree)
+66         else: ## [BRANCH]taken=['Y'][/BRANCH]
+67             result_dict = main_integrate(0, facets, hp_params, max_degree)
+68 
+69         if expr is None:
+70             return result_dict
+71 
+72         for poly in expr:
+73             poly = _sympify(poly)
+74             if poly not in result: ## [BRANCH]taken=['Y','Y','Y','Y','Y','Y'][/BRANCH]
+75                 if poly.is_zero: ## [BRANCH]taken=['N','N','N','N','N','N'][/BRANCH]
+76                     result[S.Zero] = S.Zero
+77                     continue
+78                 integral_value = S.Zero
+79                 monoms = decompose(poly, separate=True)
+80                 for monom in monoms:
+81                     monom = nsimplify(monom)
+82                     coeff, m = strip(monom)
+83                     integral_value += result_dict[m] * coeff
+84                 result[poly] = integral_value
+85         return result
+86 
+87     if expr is None:
+88         raise TypeError('Input expression must be a valid SymPy expression')
+89 
+90     return main_integrate(expr, facets, hp_params)
+91 
+[/ANSWER]

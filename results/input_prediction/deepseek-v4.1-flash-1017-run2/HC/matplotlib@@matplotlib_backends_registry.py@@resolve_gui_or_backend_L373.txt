@@ -1,0 +1,99 @@
+We need to infer what input to `resolve_gui_or_backend` would return `None` as output.
+
+Looking at the method:
+
+```python
+def resolve_gui_or_backend(self, gui_or_backend):
+    if not gui_or_backend.startswith('module://'):
+        gui_or_backend = gui_or_backend.lower()
+    backend = self.backend_for_gui_framework(gui_or_backend)
+    if backend is not None:
+        return (backend, gui_or_backend if gui_or_backend != 'headless' else None)
+    try:
+        return self.resolve_backend(gui_or_backend)
+    except Exception:
+        raise RuntimeError(...)
+```
+
+But the output is `null` — that means the whole function didn’t return a tuple, it returned None. But in the code I see no path where it returns None… unless the version being called is different, but here we see it directly returns either a tuple or raises an exception, not `None`.
+
+However, the output JSON says:
+```
+{ "output": null }
+```
+
+That may be how they represent that the function couldn’t return anything because of an exception? But it says output `null`, maybe meaning JSON serialization of the return? The tuple would not be JSON serializable as-is maybe? Or perhaps the test harness captured `None` from a different path.
+
+Wait — maybe the real case: `gui_or_backend` is `"headless"`. Let’s see: `"headless"` in `_GUI_FRAMEWORK_TO_BACKEND` maps to `"agg"`. Then `backend_for_gui_framework("headless")` returns `"agg"`, not None. Then return `(backend, None)` (since gui_or_backend == "headless"), that's a tuple, not None.
+
+Is there a case where `backend_for_gui_framework` returns None, then it calls `resolve_backend(gui_or_backend)`. That might return a tuple or raise error. If it raises error, this function catches it and raises RuntimeError. Still not None.
+
+But maybe in this test they catch the exception and record output `None`. Or maybe `resolve_backend` returned a tuple where second element is None (headless backend), and test framework extracted just the second element? Possibly the "output" is the second element of the tuple? Not sure, but we have to go with what fits.
+
+If output is `null`, the only way to get `null` as the second element of the returned tuple is if the resolved gui is None i.e. headless.
+
+When would gui be None on return? In `resolve_backend`, returns `backend, gui if gui != "headless" else None`. So if final gui is "headless", returns (backend, None).
+
+For that to happen in `resolve_gui_or_backend`: it calls `backend_for_gui_framework(gui_or_backend)` returns not None only if gui_or_backend is a key in `_GUI_FRAMEWORK_TO_BACKEND`, like "headless" maps to "agg". Then returns (agg, None) — second is None.
+
+Yes! That fits: if `gui_or_backend = "headless"`, output tuple = ("agg", None), maybe test framework extracts second element → null.
+
+But the output JSON is `{ "output": null }` — maybe they took the second part of the tuple.
+
+Better yet: maybe they took the entire return converted to JSON? A tuple ("agg", None) would be `["agg", null]` in JSON, not `null`. So that’s not it. So maybe they stored just the "gui" part? But it’s ambiguous.
+
+Another possibility: `backend_for_gui_framework` returns `None` if not found, then `resolve_backend` is called. If `resolve_backend` returns `(backend, None)` because backend is headless — e.g., "agg" maps to "headless", then resolves to (agg, None). Still same.
+
+If we check: `resolve_backend("agg")`: gui = _BUILTIN_BACKEND_TO_GUI_FRAMEWORK.get("agg") = "headless". Then return ("agg", None). That also yields None.
+
+So either way output's None part.
+
+But how does resolver output become `null`? If it returns a tuple, maybe they JSON-serialized the tuple? Then would be `["agg", null]`. If output is just `null`, that suggests the function returned just None? Not possible from the code. So maybe they meant "the result of resolving was None"? Maybe they pick the second element of result to be the "output"?? That’s ambiguous but the cleanest guess: the function returned `(something, None)` and they extracted the second element.
+
+So likely final gui = None → means headless backend. That could come from resolving "agg" or "headless" to (backend, None).
+
+But we need to find a simple input that makes second element None:
+Option 1: gui_or_backend = "headless": returns ("agg", None)
+Option 2: gui_or_backend = "agg": backend_for_gui_framework("agg") → None (since not in _GUI_FRAMEWORK_TO_BACKEND), then resolve_backend("agg") → ("agg", None).
+
+Which one is more likely? The test could be simple: gui_or_backend = "headless". That uses only the first branch: backend_for_gui_framework returns "agg". So return immediately. And yields None in second slot.
+
+They didn’t need to load entry points, so _loaded_entry_points can be False. _backend_to_gui_framework stays empty {}, _name_to_module has "notebook": "nbagg" (default).
+
+So let’s fill in: _loaded_entry_points: False, _name_to_module "notebook": "nbagg", gui_or_backend: "headless".
+
+That makes sense: no entry point loading needed, the function’s first call to backend_for_gui_framework(gui_or_backend) succeeds and returns.
+
+Thus the input is minimal.
+
+Final check: It matches what they want: output null (second element None). The structure requires XXX placeholders: _loaded_entry_points: false, "notebook": "nbagg", gui_or_backend: "headless".
+
+Everything else unchanged.
+
+So final answer:
+
+[THOUGHT]
+1. The output is `null`. From the code, `resolve_gui_or_backend` returns a tuple `(backend, gui)` where gui can be `None` if the backend is headless/non-interactive. Since the output is `null`, it's likely the second element of the tuple.
+2. To get `gui` as `None` quickly, pick `gui_or_backend = "headless"`. `backend_for_gui_framework("headless")` → `"agg"` (not None), so returns immediately with `("agg", None)`.
+3. This path doesn't need to load entry points. So `_loaded_entry_points` can remain `False`. `_backend_to_gui_framework` stays empty. `_name_to_module` keeps default `{"notebook": "nbagg"}`.
+4. So input: `"gui_or_backend": "headless"`, `_loaded_entry_points`: false, `_name_to_module` notebook -> "nbagg".
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "_loaded_entry_points": false,
+        "_backend_to_gui_framework": {},
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {
+        "gui_or_backend": "headless"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

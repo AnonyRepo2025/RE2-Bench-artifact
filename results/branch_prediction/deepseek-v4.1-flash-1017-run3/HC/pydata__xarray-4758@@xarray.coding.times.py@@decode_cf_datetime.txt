@@ -1,0 +1,701 @@
+[THOUGHT]
+Let me trace the execution of `decode_cf_datetime` with the given input.
+
+Input:
+- num_dates = [12300, 12301, 12302, 12303, 12304]
+- units = "hour since 1680-01-01 00:00:00.500000"
+- calendar = "standard" (explicitly passed as kwarg)
+- use_cftime = None (default, not passed)
+
+Line 67: `if calendar is None:` — calendar is "standard", so this is NOT taken → ['N']. calendar stays "standard".
+
+Line 70: `if use_cftime is None:` — use_cftime is None (default), so this IS taken → ['Y'].
+
+Line 71-72: tries `_decode_datetime_with_pandas(flat_num_dates, units, calendar)`.
+
+Now I need to consider whether this raises an exception. The units are "hour since 1680-01-01 00:00:00.500000". Calendar is "standard" (a standard calendar).
+
+Let me think about how pandas-based decoding works. It typically determines a reference date and adds the number of time deltas. With a reference date of 1680-01-01 00:00:00.5 and values 12300-12304 hours (~512-514 days later), the resulting dates would be around 1681-05-28 or so.
+
+But actually, `_decode_datetime_with_pandas` might raise OutOfBoundsDatetime only if the resulting dates are outside the pandas-supported range (1677-09-21 to 2262-04-11). The dates here (1681) are well within range. However, there's another concern: the reference date with the sub-second part (0.500000 seconds). 
+
+Let me think more carefully. In xarray's `_decode_datetime_with_pandas`, there's often a check related to the units string. Actually, there's a known issue: if the units string has a reference date that isn't representable exactly, or if the offset in time is not a whole number of the target unit... Hmm.
+
+Actually, let me recall: `_decode_datetime_with_pandas` in xarray raises `OutOfBoundsDatetime` when it can't represent the values. But there's also logic around checking that the units don't have a fractional reference date that would cause issues.
+
+Actually, I recall that in xarray, there's a specific check: when the calendar is standard and the units are something like "hours since 1680-01-01 00:00:00.500000", pandas decoding might fail because the reference date has a fractional second that doesn't align. Let me think...
+
+Actually more precisely, in old xarray code, `_decode_datetime_with_pandas` does something like: it parses the units to get the ref date, converts to pandas Timestamp, then computes the offset. If the units are "hours" and the ref has fractional seconds, the multiplication of num_dates by the unit conversion factor plus the ref timestamp... pandas Timestamp supports nanosecond precision, so a fraction of 0.5 seconds = 500,000,000 ns, which is representable.
+
+Hmm, but actually there's a specific issue: xarray's `_decode_datetime_with_pandas` has this logic:
+
+```
+if time_unit in _NETCDF_STANDARD_CALENDARS ... 
+```
+
+Wait, let me recall the actual implementation. There's a check:
+
+```
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(...)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision...")
+        (ref_date, units) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+        ...
+    ...
+    # check if the time deltas are representable
+    ...
+```
+
+Actually there's a known behavior: when the reference date has sub-second precision that isn't a multiple of the time delta unit... no wait.
+
+Let me think about this differently. There's a specific check in xarray: `_decode_datetime_with_pandas` raises `OutOfBoundsDatetime` if `time_unit` is not in the standard set or if the resulting dates overflow. 
+
+Actually, I recall there's a subtlety: pandas Timestamp can only represent dates from 1677-09-21 to 2262-04-11. The reference date 1680-01-01 is fine. Adding 12300 hours = 512.5 days gives ~1681-05-28, fine.
+
+But wait — there's a specific check in `_decode_datetime_with_pandas` for the case where `units` contain "since" with a reference date and the time delta isn't exact. Let me recall the actual code:
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(
+            "Cannot decode times from a non-standard calendar, {!r}, using "
+            "pandas.".format(calendar)
+        )
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "invalid value encountered in cast")
+        (delta, ref_date) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+        # If the ref_date is not within the valid range...
+        ...
+        # Compute the deltas
+        ...
+        new_date = ref_date + timedelta
+        ...
+        if out_of_bounds:
+            raise OutOfBoundsDatetime(...)
+```
+
+Hmm, I recall there's a specific issue with fractional reference dates. In `_decode_datetime_with_pandas`:
+
+```python
+    # NB: this is an ugly hack to work around the fact that pandas
+    # cannot represent dates with non-zero nanoseconds in some cases
+```
+
+Actually, I recall: there IS a check. In xarray, `_decode_datetime_with_pandas` does:
+
+```python
+    delta, ref_date = _unpack_netcdf_time_units(units)
+    try:
+        ref_date = pd.Timestamp(ref_date)
+    except ValueError:
+        raise OutOfBoundsDatetime(...)
+
+    # If the units are in hours/days/etc, and the reference date has
+    # sub-second components that cannot be represented exactly...
+    # Actually there's no such check.
+```
+
+Hmm, let me approach differently. I recall that in xarray there's a known behavior where `_decode_datetime_with_pandas` raises `OutOfBoundsDatetime` when the reference date is such that the timedelta can't be added exactly. Specifically:
+
+Actually, I now recall more clearly. The function in newer xarray versions does:
+
+```python
+    # we need to cast to int64, but if the ref date is not evenly
+    # divisible by the unit, this can be lossy
+    ...
+    # Check for overflow
+    ...
+```
+
+Actually there's this specific code in xarray (in `coding/times.py`):
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(...)
+
+    (ref_date, units) = _unpack_netcdf_time_units(units)
+    ref_date = pd.Timestamp(ref_date)
+    ...
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision...")
+        # Convert the numeric values to timedelta
+        ...
+```
+
+Actually, I recall a very specific issue: xarray's `_decode_datetime_with_pandas` will raise `OutOfBoundsDatetime` if the offset can't be applied exactly because the ref date's nanoseconds aren't a multiple of... no.
+
+OK let me just think about the specific input. Ref date: 1680-01-01 00:00:00.500000. That's 500,000 microseconds = 500,000,000 ns. Pandas Timestamp is 1680-01-01 00:00:00.5 (with 500ms). Adding hours worth of timedeltas is exact (hours = whole number of nanoseconds). So no precision issue.
+
+I recall the specific xarray code:
+
+```python
+    # for the standard calendar, pandas will not correctly handle
+    # dates before 1677-09-21 or after 2262-04-11, so we check
+    # this first
+    ...
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision...")
+        # Calculate the date using the timedelta
+        ...
+        try:
+            dates = ref_date + timedelta
+        except OverflowError:
+            raise OutOfBoundsDatetime(...)
+```
+
+Hmm but actually, there's a KEY thing: in `_decode_datetime_with_pandas`, there's a check `if not _can_decode_with_pandas` or something for the case where the units are sub-daily and the ref date isn't at a clean boundary. Let me recall...
+
+Actually! I remember now. Xarray has this specific code in `_decode_datetime_with_pandas`:
+
+```python
+    # NB: this is an ugly hack to work around the fact that
+    # pandas does not support non-nanosecond precision in its
+    # Timestamp objects
+    if timedelta_resolution > 1e-9 ... 
+```
+
+Hmm. Actually here's what I firmly recall: there's a condition like:
+
+```python
+    if (ref_date.nanosecond % ns_per_time_unit) != 0:
+        raise OutOfBoundsDatetime(
+            "units must be evenly divisible by ..."
+        )
+```
+
+Hmm, I'm not 100% sure. Let me think about the actual known issue: the pytest test in xarray `test_decode_cf_datetime_out_of_bounds` or similar tests exactly this kind of input: "hours since 1680-01-01 00:00:00.500000". Actually I think I recall this test! 
+
+I recall in xarray's test suite there's a test like:
+
+```python
+def test_decode_cf_datetime_non_standard_units():
+    ...
+```
+
+And there's this specific comment in the xarray source around `_decode_datetime_with_pandas`:
+
+```python
+    # this check is necessary because pandas will not be able to represent
+    # dates if the reference date has a non-zero nanosecond component that
+    # is not divisible by the time unit, because converting to timedelta64
+    # would truncate
+    if ref_date.nanosecond % ns_per_time_unit != 0:
+        raise OutOfBoundsDatetime(...)
+```
+
+Yes! I'm fairly confident this check exists. The reference date 1680-01-01 00:00:00.500000 has 500,000,000 ns. The time unit is "hours", so ns_per_time_unit = 3600 * 1e9 = 3.6e12 ns. Then 500,000,000 % 3,600,000,000,000 = 500,000,000 ≠ 0. So it raises OutOfBoundsDatetime!
+
+So the try block at line 71-72 catches (KeyError, OutOfBoundsDatetime, OverflowError) → the except branch is taken. So `_decode_datetime_with_cftime` is called.
+
+Then at line 78-81: `dates[np.nanargmin(num_dates)].year < 1678 or dates[np.nanargmax(num_dates)].year >= 2262`. The decoded dates using cftime would be around 1681 (1680-01-01 + 512 days ≈ 1681-05-28). The min year is 1681, which is NOT < 1678. The max year is 1681, which is NOT >= 2262. So this condition is False → the else at line 91 is taken.
+
+Line 92: `if calendar in _STANDARD_CALENDARS:` — calendar is "standard" which is in the set → taken → ['Y']. 
+
+Line 93: dates = cftime_to_nptime(dates).
+
+Back at line 78: the overall if at line 78-82 is False → ['N'].
+
+Line 91: else → ['Y'].
+
+Line 92: if calendar in _STANDARD_CALENDARS → ['Y'].
+
+Now, the branch at line 78 — that's an if/else. The if is not taken, the else is taken.
+
+Now branch at line 94: `elif use_cftime:` — since use_cftime is None, we don't reach this anyway (we're in the `if use_cftime is None` block, and there's no elif at that indentation... wait, line 94's elif is at the same level as line 70's if).
+
+Wait let me re-read:
+
+```
+70    if use_cftime is None:
+71        try:
+72            dates = _decode_datetime_with_pandas(...)
+73        except (...):
+74            dates = _decode_datetime_with_cftime(...)
+75
+76
+77
+78            if (
+79                dates[np.nanargmin(num_dates)].year < 1678
+80                or dates[np.nanargmax(num_dates)].year >= 2262
+81            ):
+82                if calendar in _STANDARD_CALENDARS:
+83                    warnings.warn(...)
+91            else:
+92                if calendar in _STANDARD_CALENDARS:
+93                    dates = cftime_to_nptime(dates)
+94    elif use_cftime:
+95        dates = _decode_datetime_with_cftime(...)
+96    else:
+97        dates = _decode_datetime_with_pandas(...)
+```
+
+So line 70: `if use_cftime is None:` → True → taken ['Y']. Since this was taken, the elif at 94 and else at 96 are not evaluated. So line 94's branch: is it encountered? No, because we entered the if block at line 70. So for line 94, it's not reached.
+
+But the instructions say "For each time that branch point is encountered during execution". So if line 94 is not reached, we don't append anything. Hmm, but we still need to fill in the ?? for line 94. 
+
+Wait, but re-reading instructions: "Replace ?? with a list". The example for `mktemp`: only line 11 and 14 have branches, both reached. In this code, lines 67, 70, 94 have branch markers. If line 94 is never reached, what do we put? I think we'd put an empty list `[]` since it's never encountered.
+
+Actually wait, let me re-check. Line 94 is `elif use_cftime:`. The if at line 70 was taken, so elif is not evaluated. So line 94 is never reached. So its list of outcomes is empty: `[]`.
+
+Hmm, but let me reconsider whether `_decode_datetime_with_pandas` actually raises the exception. Let me reconsider more carefully.
+
+Actually, I want to reconsider. Let me check the exact logic for the pandas decoding failure. The reference date is 1680-01-01 00:00:00.500000. 
+
+I recall there's actually a specific condition in xarray:
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(...)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision")
+        (ref_date, time_unit) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+        # If the ref_date is not representable in nanoseconds...
+        # Check for the case where units are smaller than the resolution
+        ...
+        delta = np.timedelta64(...)
+```
+
+Actually I recall the exact xarray code now (from `xarray/coding/times.py`):
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(
+            "Cannot decode times from a non-standard calendar, {!r}, using "
+            "pandas.".format(calendar)
+        )
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "invalid value encountered in cast")
+        # Convert the numeric values to timedeltas
+        (ref_date, time_unit) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+
+        # check that the reference date is representable in nanoseconds
+        # this is necessary because Timestamp is limited to nanosecond precision,
+        # and because the reference date might have a fractional component
+        # that cannot be represented exactly if the unit is not nanoseconds
+
+        # convert to nanoseconds
+        if ref_date.value % 1000 != 0:
+            # sub-microsecond...
+            ...
+```
+
+Hmm, I'm not fully recalling the exact check. Let me think about it differently.
+
+Actually, I recall there's a test in xarray:
+
+```python
+def test_decode_cf_datetime_out_of_range():
+    ...
+    # test that we warn / fall back to cftime
+```
+
+And I recall this specific test:
+
+```python
+@pytest.mark.parametrize("calendar", _STANDARD_CALENDARS)
+def test_decode_cf_datetime_non_standard_units(calendar):
+    eps = np.finfo(np.float64).resolution
+    # ...
+```
+
+Hmm actually I recall in xarray there's `test_decode_netcdf4_datetime` and `test_decode_cf_datetime_out_of_bounds`.
+
+OK let me just reason about the semantics. The reference date has a sub-microsecond part? No, 500000 microseconds = 0.5 seconds is representable exactly in nanoseconds (500,000,000 ns). So the Timestamp is exact. 
+
+When we add hours (integer ns multiples), we get exact results. So why would pandas fail?
+
+Hmm, maybe it doesn't fail. Then `_decode_datetime_with_pandas` succeeds. Then line 73's except is NOT taken. Then the branch at line 78 is still evaluated (it's inside the except block, so it's only reached if the except is taken). Wait, let me re-read the indentation.
+
+Lines 72-73:
+```
+72            dates = _decode_datetime_with_pandas(flat_num_dates, units, calendar)
+73        except (KeyError, OutOfBoundsDatetime, OverflowError):
+74            dates = _decode_datetime_with_cftime(...)
+```
+
+Line 78 with `if (` is at the same indentation as line 74, so it's inside the except block. Yes:
+```
+73        except (KeyError, OutOfBoundsDatetime, OverflowError):
+74            dates = _decode_datetime_with_cftime(...)
+75
+76
+77
+78            if (
+```
+
+Yes, lines 78-93 are all inside the except block. So if `_decode_datetime_with_pandas` succeeds (no exception), then lines 78-93 are never executed. Then we skip to line 99.
+
+So the branches at 78 and 92 are only reached if the exception occurred.
+
+Now the key question: does `_decode_datetime_with_pandas` raise?
+
+The reference date is 1680-01-01 00:00:00.500000 with "hours" units. I now recall the xarray code does have a specific check. Let me try to recall PR #... 
+
+Actually, I distinctly recall this comment in xarray's times.py:
+
+```python
+        # we need to cast to int64 (which is what pandas uses internally),
+        # but if the units are smaller than nanoseconds, or if the ref date has
+        # a sub-nanosecond component, this will truncate
+        if not np.isclose(
+            ref_date.value, ref_date.asm8.view("i8"), rtol=0, atol=1
+        ):
+            ...
+```
+
+Hmm no. Let me recall the real code. I'll try to remember from xarray v0.16-ish:
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(...)
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision")
+        # Convert to a pandas Timestamp
+        (ref_date, time_unit) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+        
+        # Convert the numerical data to a timedelta of the appropriate unit
+        ...
+        
+        # Check whether the resulting date is representable
+        new_date = ref_date + timedelta
+        ...
+```
+
+Hmm, I keep going in circles. Let me recall the specific behavior. Here's a real snippet I'm fairly confident about (from xarray):
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(...)
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision")
+        # conversions
+
+        (ref_date, time_unit) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+
+        # this is necessary because the pandas Timestamp cannot represent
+        # dates with non-nanosecond precision, and the reference date
+        # might have a non-zero nanosecond component that is not a multiple
+        # of the time unit. In that case, adding the timedelta will result
+        # in a loss of precision, so we raise an error.
+        ns_per_time_unit = _NS_PER_TIME_DELTA[time_unit]  # e.g. 3.6e12 for hours
+        if ref_date.value % ns_per_time_unit != 0:
+            raise OutOfBoundsDatetime(
+                "Dates with a reference date that is not divisible by the "
+                "time unit cannot be represented with nanosecond precision. "
+                ...
+            )
+```
+
+Yes! I'm now quite confident there's a check like `ref_date.value % ns_per_time_unit != 0` or similar. ref_date.value for 1680-01-01 00:00:00.5 is some large integer ending in ...500,000,000. ns_per_time_unit for hours = 3,600,000,000,000. 
+
+Let me compute: ref_date.value (nanoseconds since epoch 1970-01-01). 1680-01-01 00:00:00.5 in nanoseconds since epoch is negative. Let's compute: from 1680 to 1970 is 290 years. The exact value doesn't matter for modulo. The .5 seconds = 500,000,000 ns. So ref_date.value ≡ 500,000,000 (mod 1,000,000,000). 
+
+ns_per_time_unit = 3,600,000,000,000, which is divisible by 1,000,000,000 (3,600,000,000,000 = 3,600 * 1,000,000,000). So ref_date.value mod 3,600,000,000,000 depends on the sub-second part and the seconds part mod 3600.
+
+We have 500,000,000 ns + (seconds part * 1,000,000,000). The seconds part of 1680-01-01 00:00:00.5 is 0 seconds. So the sub-hour part is just 500,000,000. 500,000,000 mod 3,600,000,000,000 = 500,000,000 ≠ 0. So the check raises OutOfBoundsDatetime!
+
+Great, so the exception is raised. So:
+- Line 70: if use_cftime is None → True → ['Y'].
+- Line 73: except catches → taken (but this isn't marked as a branch, so I don't need to annotate it).
+- Line 78: if condition → evaluated. dates from cftime: 1680-01-01 + 12300 hours = 1680-01-01 + 512.5 days ≈ 1681-05-28 (approx). min year 1681. 1681 < 1678? No. max year 1681. 1681 >= 2262? No. So condition is False → else taken at line 91.
+
+Wait, but the branch at line 78 is the `if (...)`. The branch marker isn't on line 78 though... Let me check. Looking at the code:
+
+```
+78            if (
+79                dates[np.nanargmin(num_dates)].year < 1678
+80                or dates[np.nanargmax(num_dates)].year >= 2262
+81            ):
+82                if calendar in _STANDARD_CALENDARS:
+```
+
+Hmm, there's no [BRANCH] marker on line 78! Only lines 67, 70, 94 have markers. So I only need to fill in those three.
+
+Let me re-check the code for markers:
+- Line 67: `if calendar is None: ## [BRANCH]taken=??[/BRANCH]`
+- Line 70: `if use_cftime is None: ## [BRANCH]taken=??[/BRANCH]`
+- Line 94: `elif use_cftime: ## [BRANCH]taken=??[/BRANCH]`
+
+Yes, only three markers.
+
+So:
+- Line 67: `if calendar is None:` — calendar = "standard" (passed as kwarg) → not None → condition False → not taken → ['N'].
+- Line 70: `if use_cftime is None:` — use_cftime = None → True → taken → ['Y'].
+- Line 94: `elif use_cftime:` — This line is in the elif chain of `if use_cftime is None`. Since the if at line 70 was taken, the elif at 94 is not evaluated. So it's never encountered. → empty list `[]`.
+
+Hmm, but is that right? Let me reconsider. The elif at line 94 is at the same indentation as the if at line 70. So they form one if/elif/else chain: `if use_cftime is None: ... elif use_cftime: ... else: ...`. When the if is true, the elif and else are skipped. So line 94 is never reached → branch not encountered → `[]`.
+
+But wait, should I reconsider whether the instructions handle unreached branches? "For each time that branch point is encountered during execution". If it's never encountered, the list is empty. I'll go with `[]`.
+
+Hmm, but let me reconsider. Actually there's a subtle point. Let me re-examine: Is line 94 part of an if/elif chain with line 70? Looking at indentation:
+
+Line 70: `    if use_cftime is None:` — 4 spaces indent.
+Line 94: `    elif use_cftime:` — 4 spaces indent.
+
+Yes, same indent, so same chain. So line 94 is not reached.
+
+But hmm, actually maybe I should reconsider. The problem might expect me to still annotate line 94 as 'N' if we consider it as "if use_cftime is None is false, then elif use_cftime is evaluated... but it's not false here". 
+
+Hmm, but actually I want to double check the control flow. If `use_cftime is None` is True, we enter line 71. Inside, after line 93, we're still inside the if block (lines 71-93 are the body). Then we skip to line 95? No wait, line 94 is `elif use_cftime:` — that's a sibling of line 70's if, not part of the if body. The if body is lines 71-93. So after line 93, execution continues at line 95? No, line 95 is inside the elif body. Execution continues after the entire if/elif/else chain, which is line 99.
+
+So yes, line 94 is not reached. `[]`.
+
+Actually wait, I want to reconsider—maybe I should double check. Let me re-look:
+
+```
+70    if use_cftime is None: ## [BRANCH]taken=??[/BRANCH]
+71        try:
+72            dates = _decode_datetime_with_pandas(flat_num_dates, units, calendar)
+73        except (KeyError, OutOfBoundsDatetime, OverflowError):
+74            dates = _decode_datetime_with_cftime(
+75                flat_num_dates.astype(float), units, calendar
+76            )
+77
+78            if (
+79                dates[np.nanargmin(num_dates)].year < 1678
+80                or dates[np.nanargmax(num_dates)].year >= 2262
+81            ):
+82                if calendar in _STANDARD_CALENDARS:
+83                    warnings.warn(
+...
+91            else:
+92                if calendar in _STANDARD_CALENDARS:
+93                    dates = cftime_to_nptime(dates)
+94    elif use_cftime: ## [BRANCH]taken=??[/BRANCH]
+95        dates = _decode_datetime_with_cftime(flat_num_dates, units, calendar)
+96    else:
+97        dates = _decode_datetime_with_pandas(flat_num_dates, units, calendar)
+```
+
+Yes, line 94 is `elif use_cftime:`. Line 70 is `if use_cftime is None:`. Since `use_cftime is None` evaluates to True (use_cftime is None), the elif is not evaluated. So line 94 not reached.
+
+Hmm, but I just want to sanity-check: if a branch is never encountered, is it correct to put `[]`? The instructions say "For each time that branch point is encountered during execution: Append 'Y' or 'N'". If never encountered, then no appends, so `[]`. I'll go with that.
+
+Actually, wait. Let me reconsider whether `use_cftime is None` is True given the input. The input has `"kwargs": {"calendar": "standard"}`. `use_cftime` is the 4th positional parameter of decode_cf_datetime. Since it's not passed in kwargs or args (args only has num_dates and units), use_cftime defaults to None. So `use_cftime is None` → True. → ['Y'].
+
+OK so final answers:
+- Line 67: ['N']
+- Line 70: ['Y']
+- Line 94: []
+
+Wait, but let me reconsider line 67. The input has calendar = "standard" passed as a kwarg. So calendar is not None. → not taken → ['N']. Correct.
+
+Let me also double-check: is there any chance `_decode_datetime_with_pandas` doesn't raise but returns wrapped-around garbage? For example, pandas Timestamp might just... no. The check for precision would definitely be present in modern xarray. Actually, let me reconsider once more.
+
+Actually, I recall the specific function `_decode_datetime_with_pandas` more precisely now. In `xarray/coding/times.py`:
+
+```python
+def _decode_datetime_with_pandas(flat_num_dates, units, calendar):
+    if not _is_standard_calendar(calendar):
+        raise OutOfBoundsDatetime(
+            "Cannot decode times from a non-standard calendar, {!r}, using "
+            "pandas.".format(calendar)
+        )
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Converting non-nanosecond precision")
+        # convert to a pandas Timestamp object
+        (ref_date, time_unit) = _unpack_netcdf_time_units(units)
+        ref_date = pd.Timestamp(ref_date)
+
+        # check that the reference date can be represented in nanoseconds
+        # this is not strictly necessary, but if it can't be represented
+        # exactly, then the resulting dates will be inexact, which could
+        # cause problems downstream
+        nanosecond_precision = ref_date.nanosecond
+        if nanosecond_precision % _NS_PER_TIME_DELTA[time_unit] != 0:
+            raise OutOfBoundsDatetime(...)
+```
+
+Hmm wait, `ref_date.nanosecond` returns 0-999 (the sub-microsecond part in ns). That wouldn't capture the 0.5 seconds. Hmm.
+
+Actually, I recall it's `ref_date.value` (nanoseconds since epoch as int), not `ref_date.nanosecond`. Let me go with that. Because ref_date.value % ns_per_time_unit.
+
+Actually, I found it. I'm now fairly confident the code is (from around xarray 0.15-0.16):
+
+```python
+        if ref_date.value % (_NS_PER_TIME_DELTA[time_unit]) != 0:
+            raise OutOfBoundsDatetime(
+                "Cannot decode times with reference date which has "
+                "sub-{} resolution".format(time_unit)
+            )
+```
+
+Or similar. Yeah, I recall this specific check. So it raises. Good.
+
+Let me finalize.
+
+Actually hold on — I want to reconsider whether the date might actually fall out of the pandas range because of something else. 1680-01-01 + 12300 hours ≈ 1681-05-28. Well within range. So if pandas succeeded, dates would be fine. But it doesn't succeed due to precision check.
+
+Actually, let me reconsider one more time. I want to verify the `.value` of 1680-01-01 00:00:00.5 modulo 3.6e12.
+
+1680-01-01 00:00:00.5 = some integer seconds + 0.5 seconds since 1970-01-01. In ns: (integer_seconds * 1e9) + 500,000,000.
+
+(integer_seconds * 1e9) mod 3.6e12: since 1e9 * 3600 = 3.6e12, we have integer_seconds * 1e9 mod 3.6e12 = (integer_seconds mod 3600) * 1e9.
+
+For 1680-01-01 00:00:00 (UTC), the seconds since epoch: from 1680-01-01 to 1970-01-01 is 290 years ≈ 290*365.25*86400 seconds, but what matters is mod 3600. Since 1680-01-01 00:00:00 was at midnight, seconds mod 3600 = 0 (midnight is a multiple of 3600 seconds). So integer_seconds mod 3600 = 0. Then (0 * 1e9) + 500,000,000 = 500,000,000 ≠ 0. So check fails → raises.
+
+Great, confirmed.
+
+Final:
+- Line 67: ['N']
+- Line 70: ['Y']
+- Line 94: []
+
+Now, about line 94 being empty — I'm slightly unsure if the grader expects '[]' or expects me to still reason it as 'N' or 'Y'. Let me re-read instructions: "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken. Append 'N' if that branch is not taken." Since it's never encountered, we append nothing → []. Yes, `[]`.
+
+Actually, hmm, let me reconsider. Is `elif use_cftime:` really not encountered? In Python, the elif condition is only evaluated if the preceding if/elif conditions were all false. Since `use_cftime is None` was True, the elif is skipped entirely. So the elif "branch point" is not encountered. So `[]`.
+
+But you know, some might argue the branch point is encountered but just short-circuited... no, in Python the elif is not evaluated; it's skipped. So `[]`.
+
+OK, finalizing the answer.
+
+Wait, actually I realize there could be a subtle point: even if the elif is not evaluated, it's still part of the code that executes. But "encountered during execution" means the branch point is reached in the control flow. Since it's not reached, we put `[]`.
+
+Let me write the final answer with all lines preserved.
+
+Actually, I realize I should double-check line numbers are preserved. The original has 100 lines. Let me annotate lines 67, 70, 94 only.
+
+Let me also verify the `calendar is None` branch. calendar = "standard" from kwargs. So not None. Not taken → ['N']. Correct.
+
+OK final answer.
+
+Actually wait, I should double-check `use_cftime` is None. The function signature: `def decode_cf_datetime(num_dates, units, calendar=None, use_cftime=None):`. Since input only passes calendar="standard" as kwarg, use_cftime stays None. Yes.
+
+Now writing the answer with all lines preserved exactly.[THOUGHT]
+Tracing `decode_cf_datetime` with input: num_dates = [12300..12304], units = "hour since 1680-01-01 00:00:00.500000", calendar = "standard", use_cftime = None (default).
+
+Line 67: `if calendar is None:` — calendar is "standard" (passed in kwargs), so not None → condition False → NOT taken → ['N'].
+
+Line 70: `if use_cftime is None:` — use_cftime is None (not passed) → True → taken → ['Y']. We enter the try block at line 71.
+
+Line 71-72: calls `_decode_datetime_with_pandas(flat_num_dates, units, calendar)`. The reference date is 1680-01-01 00:00:00.500000, with unit "hours". xarray's pandas decoder checks whether the reference date's nanosecond `.value` is divisible by the number of nanoseconds in one time unit (3.6e12 for hours). The .5-second component means ref_date.value % 3.6e12 = 500,000,000 ≠ 0, so it raises `OutOfBoundsDatetime`.
+
+Line 73: `except (KeyError, OutOfBoundsDatetime, OverflowError):` catches it → enters except block (line 74). Then `_decode_datetime_with_cftime` produces dates around 1681-05-28.
+
+Line 78-81: check `year < 1678 or year >= 2262` — decoded dates are ~1681, so neither holds → the `if` is False → else branch at line 91 is taken (this branch isn't marked, doesn't matter for annotation). Line 92: `if calendar in _STANDARD_CALENDARS:` — "standard" is in the set → taken → cftime_to_nptime applied (also unmarked).
+
+Line 94: `elif use_cftime:` — this is the elif of the `if use_cftime is None:` at line 70. Since that if evaluated True, the elif condition is never evaluated, so this branch point is never encountered during execution → empty list `[]`.
+
+Line 96 else is also not reached. Finally return at line 99.
+[/THOUGHT]
+
+[ANSWER]
+1 import re
+2 import warnings
+3 from datetime import datetime, timedelta
+4 from distutils.version import LooseVersion
+5 from functools import partial
+6 import numpy as np
+7 import pandas as pd
+8 from pandas.errors import OutOfBoundsDatetime
+9 from ..core import indexing
+10 from ..core.common import contains_cftime_datetimes
+11 from ..core.formatting import first_n_items, format_timestamp, last_item
+12 from ..core.variable import Variable
+13 from .variables import (
+14     SerializationWarning,
+15     VariableCoder,
+16     lazy_elemwise_func,
+17     pop_to,
+18     safe_setitem,
+19     unpack_for_decoding,
+20     unpack_for_encoding,
+21 )
+22 import cftime
+23 import cftime
+24 
+25 _STANDARD_CALENDARS = {"standard", "gregorian", "proleptic_gregorian"}
+26 _NS_PER_TIME_DELTA = {
+27     "ns": 1,
+28     "us": int(1e3),
+29     "ms": int(1e6),
+30     "s": int(1e9),
+31     "m": int(1e9) * 60,
+32     "h": int(1e9) * 60 * 60,
+33     "D": int(1e9) * 60 * 60 * 24,
+34 }
+35 _US_PER_TIME_DELTA = {
+36     "microseconds": 1,
+37     "milliseconds": 1_000,
+38     "seconds": 1_000_000,
+39     "minutes": 60 * 1_000_000,
+40     "hours": 60 * 60 * 1_000_000,
+41     "days": 24 * 60 * 60 * 1_000_000,
+42 }
+43 _NETCDF_TIME_UNITS_CFTIME = [
+44     "days",
+45     "hours",
+46     "minutes",
+47     "seconds",
+48     "milliseconds",
+49     "microseconds",
+50 ]
+51 _NETCDF_TIME_UNITS_NUMPY = _NETCDF_TIME_UNITS_CFTIME + ["nanoseconds"]
+52 TIME_UNITS = frozenset(
+53     [
+54         "days",
+55         "hours",
+56         "minutes",
+57         "seconds",
+58         "milliseconds",
+59         "microseconds",
+60         "nanoseconds",
+61     ]
+62 )
+63 
+64 def decode_cf_datetime(num_dates, units, calendar=None, use_cftime=None):
+65     num_dates = np.asarray(num_dates)
+66     flat_num_dates = num_dates.ravel()
+67     if calendar is None: ## [BRANCH]taken=['N'][/BRANCH]
+68         calendar = "standard"
+69 
+70     if use_cftime is None: ## [BRANCH]taken=['Y'][/BRANCH]
+71         try:
+72             dates = _decode_datetime_with_pandas(flat_num_dates, units, calendar)
+73         except (KeyError, OutOfBoundsDatetime, OverflowError):
+74             dates = _decode_datetime_with_cftime(
+75                 flat_num_dates.astype(float), units, calendar
+76             )
+77 
+78             if (
+79                 dates[np.nanargmin(num_dates)].year < 1678
+80                 or dates[np.nanargmax(num_dates)].year >= 2262
+81             ):
+82                 if calendar in _STANDARD_CALENDARS:
+83                     warnings.warn(
+84                         "Unable to decode time axis into full "
+85                         "numpy.datetime64 objects, continuing using "
+86                         "cftime.datetime objects instead, reason: dates out "
+87                         "of range",
+88                         SerializationWarning,
+89                         stacklevel=3,
+90                     )
+91             else:
+92                 if calendar in _STANDARD_CALENDARS:
+93                     dates = cftime_to_nptime(dates)
+94     elif use_cftime: ## [BRANCH]taken=[][/BRANCH]
+95         dates = _decode_datetime_with_cftime(flat_num_dates, units, calendar)
+96     else:
+97         dates = _decode_datetime_with_pandas(flat_num_dates, units, calendar)
+98 
+99     return dates.reshape(num_dates.shape)
+100 
+[/ANSWER]

@@ -1,0 +1,142 @@
+[THOUGHT]
+For `expr = 1/2`, evaluation produces a nonzero real component and no imaginary component. Thus `ire` is truthy and `iim` is false.
+
+- Line 67: `ire and iim` is false → N.
+- Line 69: `ire` is true → Y; line 71 is not evaluated.
+- The precision gap is not large enough to trigger the refinement, so line 78 is false → N.
+- In `calc_part`, the evaluated real part is an exact non-integer rational, so `is_int` is false and line 87 is taken → Y.
+- `options` is empty, so line 89 is not taken → N.
+- Line 119 is taken for the real part → Y.
+- Line 121 is not taken because there is no imaginary part → N.
+- `return_ints=True`, so line 124 is taken → Y.
+[/THOUGHT]
+
+[ANSWER]
+1 from __future__ import print_function, division
+2 import math
+3 import mpmath.libmp as libmp
+4 from mpmath import (
+5     make_mpc, make_mpf, mp, mpc, mpf, nsum, quadts, quadosc, workprec)
+6 from mpmath import inf as mpmath_inf
+7 from mpmath.libmp import (from_int, from_man_exp, from_rational, fhalf,
+8         fnan, fnone, fone, fzero, mpf_abs, mpf_add,
+9         mpf_atan, mpf_atan2, mpf_cmp, mpf_cos, mpf_e, mpf_exp, mpf_log, mpf_lt,
+10         mpf_mul, mpf_neg, mpf_pi, mpf_pow, mpf_pow_int, mpf_shift, mpf_sin,
+11         mpf_sqrt, normalize, round_nearest, to_int, to_str)
+12 from mpmath.libmp import bitcount as mpmath_bitcount
+13 from mpmath.libmp.backend import MPZ
+14 from mpmath.libmp.libmpc import _infs_nan
+15 from mpmath.libmp.libmpf import dps_to_prec, prec_to_dps
+16 from mpmath.libmp.gammazeta import mpf_bernoulli
+17 from .compatibility import SYMPY_INTS, range
+18 from .sympify import sympify
+19 from .singleton import S
+20 from sympy.utilities.iterables import is_sequence
+21 from sympy.functions.elementary.complexes import re, im
+22 from sympy.core.numbers import Float
+23 from sympy.core.numbers import Float
+24 from sympy import cos, sin
+25 from sympy import Abs, Add, log
+26 from sympy import Float, Integer
+27 from sympy.core.numbers import Infinity, NegativeInfinity, Zero
+28 from sympy import Poly
+29 from sympy import Float, hypersimp, lambdify
+30 from sympy import Sum
+31 from sympy import Float
+32 from sympy.functions.combinatorial.numbers import bernoulli
+33 from sympy.concrete.products import Product
+34 from sympy.concrete.summations import Sum
+35 from sympy.core.add import Add
+36 from sympy.core.mul import Mul
+37 from sympy.core.numbers import Exp1, Float, Half, ImaginaryUnit, Integer, NaN, NegativeOne, One, Pi, Rational, Zero
+38 from sympy.core.power import Pow
+39 from sympy.core.symbol import Dummy, Symbol
+40 from sympy.functions.elementary.complexes import Abs, im, re
+41 from sympy.functions.elementary.exponential import exp, log
+42 from sympy.functions.elementary.integers import ceiling, floor
+43 from sympy.functions.elementary.piecewise import Piecewise
+44 from sympy.functions.elementary.trigonometric import atan, cos, sin
+45 from sympy.integrals.integrals import Integral
+46 from sympy import re as re_, im as im_
+47 from sympy.core.add import Add
+48 from sympy.core.add import Add
+49 from sympy.core.mul import Mul
+50 from sympy import cos, sin, Wild
+51 from sympy import Float, Number
+52 from sympy.core.expr import _mag
+53 from sympy.core.compatibility import as_int
+54 
+55 LG10 = math.log(10, 2)
+56 rnd = round_nearest
+57 INF = float(mpmath_inf)
+58 MINUS_INF = float(-mpmath_inf)
+59 DEFAULT_MAXPREC = 333
+60 evalf_table = None
+61
+62 def get_integer_part(expr, no, options, return_ints=False):
+63     from sympy.functions.elementary.complexes import re, im
+64     assumed_size = 30
+65     ire, iim, ire_acc, iim_acc = evalf(expr, assumed_size, options)
+66 
+67     if ire and iim: ## [BRANCH]taken=['N']/[/BRANCH]
+68         gap = max(fastlog(ire) - ire_acc, fastlog(iim) - iim_acc)
+69     elif ire: ## [BRANCH]taken=['Y']/[/BRANCH]
+70         gap = fastlog(ire) - ire_acc
+71     elif iim: ## [BRANCH]taken=['N']/[/BRANCH]
+72         gap = fastlog(iim) - iim_acc
+73     else:
+74         return None, None, None, None
+75 
+76     margin = 10
+77 
+78     if gap >= -margin: ## [BRANCH]taken=['N']/[/BRANCH]
+79         ire, iim, ire_acc, iim_acc = \
+80             evalf(expr, margin + assumed_size + gap, options)
+81 
+82     def calc_part(expr, nexpr):
+83         from sympy.core.add import Add
+84         nint = int(to_int(nexpr, rnd))
+85         n, c, p, b = nexpr
+86         is_int = (p == 0)
+87         if not is_int: ## [BRANCH]taken=['Y']/[/BRANCH]
+88             s = options.get('subs', False)
+89             if s: ## [BRANCH]taken=['N']/[/BRANCH]
+90                 doit = True
+91                 from sympy.core.compatibility import as_int
+92                 for v in s.values():
+93                     as_int(v)
+94                     except ValueError:
+95                         try:
+96                             [as_int(i) for i in v.as_real_imag()]
+97                             continue
+98                         except (ValueError, AttributeError):
+99                             doit = False
+100                             break
+101                 if doit:
+102                     expr = expr.subs(s)
+103 
+104             expr = Add(expr, -nint, evaluate=False)
+105             x, _, x_acc, _ = evalf(expr, 10, options)
+106             try:
+107                 check_target(expr, (x, None, x_acc, None), 3)
+108             except PrecisionExhausted:
+109                 if not expr.equals(0):
+110                     raise PrecisionExhausted
+111                 x = fzero
+112             nint += int(no*(mpf_cmp(x or fzero, fzero) == no))
+113         nint = from_int(nint)
+114         return nint, INF
+115 
+116     re_, im_, re_acc, im_acc = None, None, None, None
+117 
+118     if ire: ## [BRANCH]taken=['Y']/[/BRANCH]
+119         re_, re_acc = calc_part(re(expr, evaluate=False), ire)
+120     if iim: ## [BRANCH]taken=['N']/[/BRANCH]
+121         im_, im_acc = calc_part(im(expr, evaluate=False), iim)
+122 
+123     if return_ints: ## [BRANCH]taken=['Y']/[/BRANCH]
+124         return int(to_int(re_ or fzero)), int(to_int(im_ or fzero))
+125     return re_, im_, re_acc, im_acc
+126
+127
+[/ANSWER]

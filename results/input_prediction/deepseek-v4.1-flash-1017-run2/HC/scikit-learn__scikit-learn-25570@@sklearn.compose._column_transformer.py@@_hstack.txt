@@ -1,0 +1,124 @@
+Let's break it down step by step.
+
+1. **Understanding `_hstack` and output**  
+   The output is a 2x3 dense array:  
+   ```
+   [[-1. -1.  2.], [ 1.  1.  5.]]
+   ```
+   The `_hstack` produces this from a list `Xs`. Since output is dense (not sparse), `sparse_output_` must be `False`.
+
+2. **Likely composition**  
+   Two rows, three columns. This could come from two transformers:
+   - One producing 2 columns (like scaling two features).
+   - One producing 1 column (like passthrough for one feature).
+   Or could be a transformer producing 2 columns + remainder passthrough giving 1 column.
+
+   Feature 0 and 1 scaled to [-1, 1] in first two columns; feature 2 (or other) passthrough in last column: 2 and 5.
+
+   Checking: Original might be `[[0, 0, 2], [2, 2, 5]]` where first 2 columns are scaled via StandardScaler → mean 1, std 1 → [-1, -1] and [1, 1]. Column 3 is passthrough → [2, 5].
+
+   So `Xs` = [scaled_array_2cols, passthrough_array_1col].
+
+3. **`transformers` config**  
+   Transformers = [("scale", StandardScaler(), [0, 1])], remainder = "passthrough", because last column needs to pass through.
+
+4. **Parameter values**  
+   - `sparse_threshold`: default 0.3, not important since dense.
+   - `n_jobs`: None (default).
+   - `transformer_weights`: None (default).
+   - `verbose`: False (default).
+   - `verbose_feature_names_out`: True by default, but doesn't affect `_hstack`.
+   - `n_features_in_`: 3 (3 columns total).
+   - `_columns`: [ [0, 1] ] from validating column callables.
+   - `_transformer_to_input_indices`: scale→[0,1], remainder→[2].
+   - `_n_features`: 3.
+   - `_remainder`: ("remainder", "passthrough", [2]).
+   - `sparse_output_`: False (dense output).
+   - `_name_to_fitted_passthrough`: remainder maps to a FunctionTransformer (created during fit).
+     - For `passthrough`, `FunctionTransformer(accept_sparse=True, check_inverse=False, feature_names_out='one-to-one')` stores its parameters.
+     - Needs to store its attributes for FunctionTransformer:
+       - func: None (identity function)
+       - inverse_func: None
+       - validate: False (default)
+       - accept_sparse: True
+       - check_inverse: False
+       - feature_names_out: "one-to-one"
+       - kw_args: None
+       - inv_kw_args: None
+       - _sklearn_output_config: {"transform": "default"} (likely default)
+       - n_features_in_: 1 (one input feature to passthrough).
+   - `transformers_`: After fitting, list of ("scale", fitted_scaler, [0,1]) and ("remainder", "passthrough", [2]).
+   - `output_indices_`:  
+     - scale: slice(0, 2)  
+     - remainder: slice(2, 3)  
+     - Plus possibly dropped names get slice(0, 0), but not needed here.
+
+5. **`Xs` in `_hstack` call**  
+   The `_hstack` receives `Xs` after `transform`.  
+   For scale: `[[-1, -1], [1, 1]]` → shape (2, 2)  
+   For remainder: passthrough returns `[[2], [5]]` → shape (2, 1)
+
+   So `Xs`: [array([[-1., -1.], [1., 1.]]), array([[2.], [5.]])]
+
+6. **Check `_hstack` behavior**  
+   Sparse false → convert to arrays, then np.hstack → correct output.
+
+Everything aligns.
+
+---
+
+[INPUT]
+```
+{
+    "self": {
+        "transformers": [["scale", {"type": "StandardScaler"}, [0, 1]]],
+        "remainder": "passthrough",
+        "sparse_threshold": 0.3,
+        "n_jobs": null,
+        "transformer_weights": null,
+        "verbose": false,
+        "verbose_feature_names_out": true,
+        "n_features_in_": 3,
+        "_columns": [[0, 1]],
+        "_transformer_to_input_indices": {
+            "scale": [0, 1],
+            "remainder": [2]
+        },
+        "_n_features": 3,
+        "_remainder": ["remainder", "passthrough", [2]],
+        "sparse_output_": false,
+        "_name_to_fitted_passthrough": {
+            "remainder": {
+                "func": null,
+                "inverse_func": null,
+                "validate": false,
+                "accept_sparse": true,
+                "check_inverse": false,
+                "feature_names_out": "one-to-one",
+                "kw_args": null,
+                "inv_kw_args": null,
+                "_sklearn_output_config": {
+                    "transform": "default"
+                },
+                "n_features_in_": 1
+            }
+        },
+        "transformers_": [
+            ["scale", {"type": "StandardScaler"}, [0, 1]],
+            ["remainder", "passthrough", [2]]
+        ],
+        "output_indices_": {
+            "scale": [0, 2],
+            "remainder": [2, 3]
+        }
+    },
+    "args": {
+        "Xs": [
+            [[-1.0, -1.0], [1.0, 1.0]],
+            [[2.0], [5.0]]
+        ]
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

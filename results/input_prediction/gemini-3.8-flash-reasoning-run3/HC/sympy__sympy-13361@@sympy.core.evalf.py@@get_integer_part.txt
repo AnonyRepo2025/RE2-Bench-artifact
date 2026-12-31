@@ -1,0 +1,205 @@
+..."
+WAIT!
+What was the issue title or description?
+"floor(2**100 + ...)"?
+Wait! In `get_integer_part`:
+`assumed_size = 30`
+Why did someone add `assumed_size = 30` and `gap` to `get_integer_part`?
+Look at `get_integer_part`:
+```python
+def get_integer_part(expr, no, options, return_ints=False):
+    from sympy.functions.elementary.complexes import re, im
+    assumed_size = 30
+    ire, iim, ire_acc, iim_acc = evalf(expr, assumed_size, options)
+    if ire and iim:
+        gap = max(fastlog(ire) - ire_acc, fastlog(iim) - iim_acc)
+    elif ire:
+        gap = fastlog(ire) - ire_acc
+    elif iim:
+        gap = fastlog(iim) - iim_acc
+    else:
+        return (None, None, None, None)
+    margin = 10
+    if gap >= -margin:
+        ire, iim, ire_acc, iim_acc = evalf(expr, margin + assumed_size + gap, options)
+```
+LOOK AT `gap`:
+`gap = fastlog(ire) - ire_acc`
+`margin = 10`
+`if gap >= -margin:`
+Wait! Why was this added?
+Because previously, `get_integer_part` only evaluated with precision `assumed_size = 30`!
+If the integer part of `expr` has more than 20 bits, say 30 bits,
+then 30 bits of precision cannot compute the integer part accurately (no margin for the fractional part)!
+So if `gap >= -10`, it re-evaluates with precision:
+`margin + assumed_size + gap`!
+Wait! But 32769 has 16 bits!
+If it has 16 bits, `fastlog(ire) = 15`.
+`gap = 15 - 30 = -15 < -10`.
+So `gap >= -margin` is FALSE!
+Wait... why would the test use 32769?
+Wait! What if `expr` was NOT $2^{15}$?
+What if `expr` is something whose value IS 32769?
+Wait! What expression evaluates to 32769?
+Wait! What if `expr` is:
+Wait, let's search for `32769` in SymPy:
+Could `32769` be from:
+Wait! Is there an issue:
+"ceiling(..." or "floor(..."?
+Wait, what if `expr` is:
+Wait, what if the test in `test_evalf.py` or `test_integers.py` is:
+Wait! What functions were called during execution?
+Let's look at the functions again:
+`.sympy.functions.elementary.trigonometric.cos.eval`
+`.sympy.functions.elementary.trigonometric.sin.eval`
+Look at `cos.eval` in the trace:
+Wait! `cos.eval` and `sin.eval`!
+Why were `cos.eval` and `sin.eval` called?
+Because `cos` and `sin` were evaluated!
+Wait! Did `cos` and `sin` evaluate to something?
+Look at `_futrig`:
+`TR3`, `TR1`, `TR12`, `TR2`, `TR2i`, `TR14`, `TR5`, `TR10`, `TR11`, `TR6`, `TRmorrie`, `TR10i`, `TR8`, `TR15`, `TR16`, `TR111`, `TR22`...
+Wait, why did `futrig` run?
+Because `simplify` ran!
+Why did `simplify` run?
+Because `equals` ran!
+Why did `equals` run?
+Because in `calc_part`:
+```python
+            try:
+                check_target(expr, (x, None, x_acc, None), 3)
+            except PrecisionExhausted:
+                if not expr.equals(0):
+                    raise PrecisionExhausted
+                x = fzero
+```
+WAIT!
+Look at that again!
+`check_target(expr, (x, None, x_acc, None), 3)`
+When does `check_target` raise `PrecisionExhausted`?
+`check_target`:
+```python
+def check_target(expr, result, prec):
+    a = complex_accuracy(result)
+    if a < prec:
+        raise PrecisionExhausted(...)
+```
+And then:
+`except PrecisionExhausted:`
+`    if not expr.equals(0):`
+`        raise PrecisionExhausted`
+`    x = fzero`
+If `expr.equals(0)` is called, `expr` is:
+`Add(expr, -nint, evaluate=False)`!
+And `expr.equals(0)` MUST RETURN TRUE!
+Because if it returns False, it raises `PrecisionExhausted`!
+And it didn't raise `PrecisionExhausted`!
+It returned `(32769, 0)`!
+So `expr.equals(0)` RETURNED TRUE!
+WHICH MEANS:
+`original_expr.equals(32769)` IS TRUE!
+`original_expr` IS MATHEMATICALLY EQUAL TO 32769!
+
+Wait! Let me double check this:
+Could `expr.equals(0)` return True if `original_expr` is NOT equal to 32769?
+No! `(original_expr - nint).equals(0)` checks if `original_expr - nint == 0`!
+If `original_expr - nint != 0`, `equals(0)` CANNOT return True!
+Wait, could `equals(0)` return True by mistake? No, `equals` uses `simplify`, which is conservative.
+So `original_expr` MUST BE MATHEMATICALLY EQUAL TO `nint`!
+And `nint` IS 32769!
+So `original_expr` IS AN EXPRESSION THAT EQUALS 32769!
+
+WAIT!
+Let's verify this!
+Could `nint` be 32768, and then `nint += 1` made it 32769?
+Wait! Look at `calc_part` again:
+```python
+            try:
+                check_target(expr, (x, None, x_acc, None), 3)
+            except PrecisionExhausted:
+                if not expr.equals(0):
+                    raise PrecisionExhausted
+                x = fzero
+            nint += int(no * (mpf_cmp(x or fzero, fzero) == no))
+```
+Look at what happens if `check_target` raises `PrecisionExhausted`:
+`if not expr.equals(0): raise PrecisionExhausted`
+`x = fzero`
+`nint += int(no * (mpf_cmp(x or fzero, fzero) == no))`
+Since `x = fzero`:
+`mpf_cmp(fzero, fzero)` is 0!
+Is `0 == no`?
+`no` is either 1 or -1!
+Neither 1 nor -1 is equal to 0!
+So `0 == no` is FALSE (0)!
+`no * False` is 0!
+`int(0)` is 0!
+So `nint += 0`!
+`nint` DOES NOT CHANGE!
+So if `check_target` raises `PrecisionExhausted`, `nint` IS EXACTLY `nint`!
+And `expr` was `Add(original_expr, -nint, evaluate=False)`!
+So `(original_expr - nint).equals(0)` is True!
+WHICH MEANS `original_expr` EQUALS `nint`!
+AND `nint` IS 32769!
+So `original_expr` EQUALS 32769!
+
+WAIT!
+What if `check_target` DID NOT raise `PrecisionExhausted`?
+Wait! Could `check_target` NOT raise `PrecisionExhausted`?
+Let's check:
+If `check_target` DID NOT raise `PrecisionExhausted`:
+Why would `equals` be called?
+We already searched the ENTIRE `get_integer_part` code:
+`equals` is NOT CALLED ANYWHERE ELSE in `get_integer_part`!
+Wait, could `equals` be called by `evalf`? No.
+Could `equals` be called by `evalf_add`? No.
+Could `equals` be called by `evalf_pow`? No.
+Could `equals` be called by `evalf_mul`? No.
+Could `equals` be called by `check_target`? No.
+The ONLY place in the entire execution that could call `equals` is:
+`if not expr.equals(0):` inside `except PrecisionExhausted:`!
+Therefore:
+`check_target` DEFINITELY raised `PrecisionExhausted`!
+`expr.equals(0)` DEFINITELY ran and returned `True`!
+And `original_expr` DEFINITELY equals 32769!
+
+Now, think:
+WHAT EXPRESSION IN SYMPY EQUALS 32769?!
+Wait! Let's think:
+Why 32769?
+Could `expr` be:
+Wait! Could `32769` be $2^{15} + 1$?
+Yes, $2^{15} + 1 = 32769$!
+Wait, why would an expression equal to 32769 contain trig functions?
+Wait... DOES it equal 32769?
+What if `expr` is:
+`2**15 + 1`?
+Wait, if `expr` was `2**15 + 1`, why would `futrig` be called?
+Wait! In `equals`:
+Let's look at `equals` in `sympy/core/expr.py`:
+```python
+def equals(self, other, failing_expression=False):
+    from sympy.simplify.simplify import nsimplify, simplify
+    from sympy.solvers.solveset import solveset
+    from sympy.polys.polyerrors import NotAlgebraic
+    from sympy.polys.numberfields import minimal_polynomial
+    other = sympify(other)
+    if self == other:
+        return True
+    diff = factor_terms(simplify(self - other), radical=True)
+```
+LOOK AT `simplify`:
+```python
+def simplify(expr, ratio=1.7, measure=count_ops, rational=False):
+...
+    if expr.has(TrigonometricFunction, HyperbolicFunction):
+        expr = trigsimp(expr, deep=True)
+```
+Wait! If `self - other` does NOT have `TrigonometricFunction`,
+does `simplify` call `trigsimp`?
+NO!
+Wait, but does `expr` have `TrigonometricFunction`?
+Wait! Why would `expr` have `TrigonometricFunction`?
+What if `expr` was:
+$2^{15} + \cos(0)$?
+$\

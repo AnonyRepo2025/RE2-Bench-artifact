@@ -1,0 +1,142 @@
+[THOUGHT]
+The input has the same values in X as the fitted data (X equals _fit_X). All rows have missing values in column 3 (index 3), but that column is not valid (valid_mask[3] = False). Column indices 0, 1, 2, 4 are valid and masked potentially.
+
+Trace:
+- transform: self.missing_values is "NaN" (string form of nan). is_scalar_nan("NaN")? Actually the input shows "NaN" as string representation—in code, it's likely np.nan. is_scalar_nan(np.nan) is True → if not True → False → branch not taken ['N'], else taken ['Y'].
+- mask is computed from X. valid_mask = [T,T,T,F,T].
+- np.any(mask[:, valid_mask]): mask columns 0,1,2,4. Row 0: mask[0]=[T,F,F,T,F] → col0 T → any True. So condition `not np.any(...)` is False → branch not taken ['N'].
+- inner if self.keep_empty_features: False → ['N'], else ['Y'] inside that block. But wait—we skip that block since not branch is False. Actually line 52 `if not np.any(mask[:, valid_mask]):` taken N means we don't enter the block at all. So lines 53,56 branches inside are NOT executed (skipped). Need to check: The branch markers at 53 and 56 are inside the if-block that we didn't enter. So those branches are not encountered during execution. Hmm, but instructions say "For each time that branch point is encountered during execution". If the block isn't entered, the branch point is never reached. Then what to put? Probably the list for that marker should be empty [] since never encountered. Let me re-check: The code at line 52 if not np.any(...): block includes lines 53-58. Since condition false, we skip. So branch markers at 53 and 56 not encountered → taken=[] each? The example doesn't cover this. But the instruction says replace ?? with prediction of whether branches are taken during execution, appending for each time encountered. If not encountered, empty list [].
+
+Actually, wait: Look carefully—line 53 has branch marker for `if self.keep_empty_features:`: this is inside the if-block at line 52. Since we don't enter (taken=N for line 52), we never reach line 53. So line 53 branch marker: [] and line 56 else: [] too.
+
+- Continue: row_missing_idx = rows where mask[:, valid_mask].any(axis=1) → row0: valid cols mask [T,F,F,F] any True; row1: [F,T,F,F] True; row2: [F,F,T,F] True; row3: [F,F,F,F] False. So row_missing_idx = [0,1,2].
+- process_chunk iterates over columns 0..4.
+  - col=0: valid_mask[0]=True → `if not valid_mask[col]` → not True → False → branch N. Then col_mask = mask[row_missing_chunk, 0] = [T,F,F] → np.any True → `if not np.any(col_mask)` → False → branch N. potential_donors_idx where non_missing_fix_X[:,0] True. non_missing_fix_X = not mask_fit_X → mask_fit_X col0 = [T,F,F,F] → non_missing = [F,T,T,T] → indices [1,2,3]. receivers_idx = row_missing_chunk cols where col_mask True → [0]. dist_subset computed. all_nan_dist_mask: any row of dist_subset all nan? Depends. Unlikely all nan. So `if all_nan_receivers_idx.size:` → likely 0 → branch N. Then n_neighbors=min(5,3)=3. _calc_impute called (branch inside not in this code? line 31-35 are in _calc_impute, but we need to trace that too since it's called). Also continue to next columns.
+  - col=1: valid True → N. col_mask=[F,T,F] any True → `if not np.any` False → N. potential_donors_idx non_missing col1: mask_fit_X col1=[F,T,F,F] → non_missing=[T,F,T,T] indices [0,2,3]. receivers_idx=[1]. all_nan check likely False → N.
+  - col=2: valid True → N. col_mask=[F,F,T] any True → N branch. potential_donors non_missing col2: mask_fit_X col2=[F,F,T,F] → non_missing=[T,T,F,T] indices [0,1,3]. receivers=[2]. all_nan N.
+  - col=3: valid_mask[3]=False → `if not valid_mask[col]` → not False=True → branch Y → continue. (skip rest)
+  - col=4: valid True → N. col_mask=[F,F,F] any False → `if not np.any(col_mask)` → not False=True → branch Y → continue.
+
+- After gen loop: if self.keep_empty_features: False → branch N at line 90? Wait line 90 is `if self.keep_empty_features:` which is at top level after the gen loop. keep_empty_features=False → branch N. else at line 93 → taken Y.
+
+- Inside _calc_impute: called 3 times (col 0,1,2). weights='uniform'. _get_weights(donors_dist, 'uniform') returns None for uniform? Actually _get_weights returns None if weights is None or 'uniform'? In sklearn, _get_weights returns None for uniform. So weight_matrix is None → `if weight_matrix is not None` → False → branch N; else branch Y. So for each call: line 31 N, line 33 Y. Three calls → ['N','N','N'] and ['Y','Y','Y'].
+
+Now assemble all branch lists:
+
+Line 31: 3 calls → [N,N,N]
+Line 33: [Y,Y,Y]
+Line 43: [N]
+Line 45: [Y]
+Line 52: [N]
+Line 53: [] (never reached)
+Line 56: [] (never reached)
+Line 67: 5 columns × number of chunks? process_chunk called once per chunk. How many chunks? pairwise_distances_chunked with reduce_func: typically one chunk if small. X[row_missing_idx] has 3 rows. So process_chunk called once. So line 67 branch: 5 encounters (col 0..4): col0 N, col1 N, col2 N, col3 Y, col4 N → [N,N,N,Y,N]
+Line 70: only for cols where valid and col_mask any (col0,1,2): three times: col0 N, col1 N, col2 N → [N,N,N]
+Line 77: three times (col0,1,2): all_nan_receivers_idx.size likely 0 → N each → [N,N,N]
+Line 90: [N]
+Line 93: [Y]
+
+Check line 43: is_scalar_nan(self.missing_values). missing_values=np.nan → is_scalar_nan(np.nan)=True → `if not True`=False → N. Yes.
+
+Output format: replace ?? with lists in order of appearance.
+
+Final answer with annotations. Ensure line numbers preserved.[/ANSWER]
+
+[ANSWER]
+1 from numbers import Integral
+2 import numpy as np
+3 from sklearn.impute._base import _BaseImputer
+4 from sklearn.metrics import pairwise_distances_chunked
+5 from sklearn.metrics.pairwise import _NAN_METRICS
+6 from sklearn.neighbors._base import _get_weights
+7 from sklearn.utils._mask import _get_mask
+8 from sklearn.utils._missing import is_scalar_nan
+9 from sklearn.utils._param_validation import Hidden, Interval, StrOptions
+10 from sklearn.utils.validation import (
+11     FLOAT_DTYPES,
+12     _check_feature_names_in,
+13     check_is_fitted,
+14     validate_data,
+15 )
+16 
+17 class KNNImputer(_BaseImputer):
+18     _parameter_constraints: dict = {**_BaseImputer._parameter_constraints, 'n_neighbors': [Interval(Integral, 1, None, closed='left')], 'weights': [StrOptions({'uniform', 'distance'}), callable, Hidden(None)], 'metric': [StrOptions(set(_NAN_METRICS)), callable], 'copy': ['boolean']}
+19 
+20     def __init__(self, *, missing_values=np.nan, n_neighbors=5, weights='uniform', metric='nan_euclidean', copy=True, add_indicator=False, keep_empty_features=False):
+21         super().__init__(missing_values=missing_values, add_indicator=add_indicator, keep_empty_features=keep_empty_features)
+22         self.n_neighbors = n_neighbors
+23         self.weights = weights
+24         self.metric = metric
+25         self.copy = copy
+26 
+27     def _calc_impute(self, dist_pot_donors, n_neighbors, fit_X_col, mask_fit_X_col):
+28         donors_idx = np.argpartition(dist_pot_donors, n_neighbors - 1, axis=1)[:, :n_neighbors]
+29         donors_dist = dist_pot_donors[np.arange(donors_idx.shape[0])[:, None], donors_idx]
+30         weight_matrix = _get_weights(donors_dist, self.weights)
+31         if weight_matrix is not None: ## [BRANCH]taken=['N', 'N', 'N'][/BRANCH]
+32             weight_matrix[np.isnan(weight_matrix)] = 0.0
+33         else: ## [BRANCH]taken=['Y', 'Y', 'Y'][/BRANCH]
+34             weight_matrix = np.ones_like(donors_dist)
+35             weight_matrix[np.isnan(donors_dist)] = 0.0
+36         donors = fit_X_col.take(donors_idx)
+37         donors_mask = mask_fit_X_col.take(donors_idx)
+38         donors = np.ma.array(donors, mask=donors_mask)
+39         return np.ma.average(donors, axis=1, weights=weight_matrix).data
+40 
+41     def transform(self, X):
+42         check_is_fitted(self)
+43         if not is_scalar_nan(self.missing_values): ## [BRANCH]taken=['N'][/BRANCH]
+44             ensure_all_finite = True
+45         else: ## [BRANCH]taken=['Y'][/BRANCH]
+46             ensure_all_finite = 'allow-nan'
+47         X = validate_data(self, X, accept_sparse=False, dtype=FLOAT_DTYPES, force_writeable=True, ensure_all_finite=ensure_all_finite, copy=self.copy, reset=False)
+48         mask = _get_mask(X, self.missing_values)
+49         mask_fit_X = self._mask_fit_X
+50         valid_mask = self._valid_mask
+51         X_indicator = super()._transform_indicator(mask)
+52         if not np.any(mask[:, valid_mask]): ## [BRANCH]taken=['N'][/BRANCH]
+53             if self.keep_empty_features: ## [BRANCH]taken=[][/BRANCH]
+54                 Xc = X
+55                 Xc[:, ~valid_mask] = 0
+56             else: ## [BRANCH]taken=[][/BRANCH]
+57                 Xc = X[:, valid_mask]
+58             return super()._concatenate_indicator(Xc, X_indicator)
+59         row_missing_idx = np.flatnonzero(mask[:, valid_mask].any(axis=1))
+60         non_missing_fix_X = np.logical_not(mask_fit_X)
+61         dist_idx_map = np.zeros(X.shape[0], dtype=int)
+62         dist_idx_map[row_missing_idx] = np.arange(row_missing_idx.shape[0])
+63 
+64         def process_chunk(dist_chunk, start):
+65             row_missing_chunk = row_missing_idx[start:start + len(dist_chunk)]
+66             for col in range(X.shape[1]):
+67                 if not valid_mask[col]: ## [BRANCH]taken=['N', 'N', 'N', 'Y', 'N'][/BRANCH]
+68                     continue
+69                 col_mask = mask[row_missing_chunk, col]
+70                 if not np.any(col_mask): ## [BRANCH]taken=['N', 'N', 'N'][/BRANCH]
+71                     continue
+72                 potential_donors_idx, = np.nonzero(non_missing_fix_X[:, col])
+73                 receivers_idx = row_missing_chunk[np.flatnonzero(col_mask)]
+74                 dist_subset = dist_chunk[dist_idx_map[receivers_idx] - start][:, potential_donors_idx]
+75                 all_nan_dist_mask = np.isnan(dist_subset).all(axis=1)
+76                 all_nan_receivers_idx = receivers_idx[all_nan_dist_mask]
+77                 if all_nan_receivers_idx.size: ## [BRANCH]taken=['N', 'N', 'N'][/BRANCH]
+78                     col_mean = np.ma.array(self._fit_X[:, col], mask=mask_fit_X[:, col]).mean()
+79                     X[all_nan_receivers_idx, col] = col_mean
+80                     if len(all_nan_receivers_idx) == len(receivers_idx):
+81                         continue
+82                     receivers_idx = receivers_idx[~all_nan_dist_mask]
+83                     dist_subset = dist_chunk[dist_idx_map[receivers_idx] - start][:, potential_donors_idx]
+84                 n_neighbors = min(self.n_neighbors, len(potential_donors_idx))
+85                 value = self._calc_impute(dist_subset, n_neighbors, self._fit_X[potential_donors_idx, col], mask_fit_X[potential_donors_idx, col])
+86                 X[receivers_idx, col] = value
+87         gen = pairwise_distances_chunked(X[row_missing_idx, :], self._fit_X, metric=self.metric, missing_values=self.missing_values, ensure_all_finite=ensure_all_finite, reduce_func=process_chunk)
+88         for chunk in gen:
+89             pass
+90         if self.keep_empty_features: ## [BRANCH]taken=['N'][/BRANCH]
+91             Xc = X
+92             Xc[:, ~valid_mask] = 0
+93         else: ## [BRANCH]taken=['Y'][/BRANCH]
+94             Xc = X[:, valid_mask]
+95         return super()._concatenate_indicator(Xc, X_indicator)
+96 
+[/ANSWER]

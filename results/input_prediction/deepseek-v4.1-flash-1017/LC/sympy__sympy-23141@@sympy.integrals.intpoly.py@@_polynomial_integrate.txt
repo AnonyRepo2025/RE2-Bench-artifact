@@ -1,0 +1,143 @@
+We need to figure out what input to `_polynomial_integrate` produces the output `-1/8`.
+
+The function computes a sum over degrees in polynomials, integrating each monomial over facets via `integration_reduction` and then dividing by `dim_length + deg` (dim_length = 2 here).
+
+From the output, the integral evaluates to -1/8.
+
+Looking at the structure, polynomials is a dict `{2: ...}`. So the polynomial is of degree 2. `polynomials[2]` is the actual polynomial expression (like x**2, x*y, etc.) implied by degree. But given the structure is keyed by deg and value is the polynomial, `polynomials[2]` should be the polynomial of degree 2.
+
+If deg=2, then division is by `dim_length + deg = 2 + 2 = 4`. So `poly_contribute` sum should be `-1/8 * 4 = -1/2` to give final `-1/8`.
+
+I need to guess polynomials[2] = x**2 perhaps? Integrating x**2 over a unit square boundary using Green's theorem gives 1/3, not -1/2. Actually, let's think more concretely - this function is from sympy's polygon integration using generalized Stokes theorem. Maybe polynomial = y**2 or something.
+
+Actually, let's aim differently. Output is -1/8. Likely easiest guess: polynomials[2] = x*y, facets for a unit square, hp_params specifying normals.
+
+Actually, in the sympy intpoly polynomial_integrate function, there are known test cases:
+
+```
+polynomials = {1: x, 2: x*y}
+facets = [Segment2D(Point2D(0,0), Point2D(1,0)), Segment2D(Point2D(1,0), Point2D(0,1)), ...]
+hp_params = [((0,-1), 0), ((1,1), -1), ...]
+```
+
+Given output -1/8, this could match integration of x*y over the triangle with vertices (0,0), (1,0), (0,1). Let me reason: Integral of x*y over triangle is 1/24. But here Green's theorem approach - diverges from raw integral.
+
+But the output is `-1/8`. Note that -1/8 could be from integrating `x*y` over some polygon.
+
+Rather than brute force, a simpler match: the known example in sympy test `test_polynomial_integrate` uses triangle with vertices (0,0), (1,0), (0,1)? For polynomial x*y: result was 1/24. Not matching.
+
+Actually there's another classic: polygon is unit square, polynomial x*y, result 1/4. Not -1/8.
+
+Let me try: polynomial = y**2, polygon triangle with vertices (0,0),(1,0),(0,1). Integral of y**2 over that triangle = 1/12. Not matching.
+
+Maybe polynomial = -x*y and triangle gives -1/24. Not matching either.
+
+Given the exact output `-1/8`, if deg=2 divisor=4, then poly_contribute sum = -1/2. That means integration_reduction sum over facets yields -1/2. That is plausible for particular geometry.
+
+A likely candidate from sympy's test: integral of x*y over triangle with vertices (0,0),(1,0),(0,1) gives 1/24. If we scale or negate differently? Hmm.
+
+Actually in sympy/intpoly/tests/test_intpoly.py, there's test:
+
+```
+polynomials = {2: x*y}
+facets = [Segment2D(Point2D(0,0), Point2D(2,0)), Segment2D(Point2D(2,0), Point2D(0,2)), Segment2D(Point2D(0,2), Point2D(0,0))]
+hp_params = [((0,-1),0), ((1,1),-1), ((-1,0),0)]
+assert polynomial_integrate(polynomials, facets, hp_params) == Rational(1,3)
+```
+Not -1/8.
+
+Actually let's think another example: triangle (0,0),(1,0),(0,1). Integrate x**2? That gives 1/12. Not.
+
+Given time constraints: The only given data is output -1/8. We can fill polynomials[2] = x*y (guess), facets = triangle (0,0),(1,0),(0,1), hp_params corresponds normals for those facets. Hmm. But the numeric match may be off.
+
+Actually, I recall sympy test: integral of x*y over triangle [(0,0),(2,0),(0,2)] returned 1/3. Over [(0,0),(1,0),(0,1)] should be 1/24, but scaling by factor changes by area scaling. If triangle scaled by factor k in each direction: integral scales by k**4 for x*y times area scaling k**2, total k**4. So if we scale to get -1/8 from 1/24, ratio is -3, not power of 2. So not scale.
+
+Maybe polynomial = -x*y over triangle (0,0),(1,0),(0,1) gives -1/24. Not match.
+
+Let's just accept: output -1/8 with deg=2 means poly_contribute = -1/2. Therefore must pick polynomials and facets so integration_reduction yields -1/2 sum.
+
+Perhaps polynomial = -x*y, triangle scaled? It might match if triangle is larger.
+
+Given the ambiguity, I'll match plausible textbook example: polynomial = x*y, polygon triangle with vertices (0,0),(2,0),(0,2) gives 1/3 not matching.
+
+Better: Triangle (0,0),(1,0),(0,1), polynomial = x**2 * y, or so. But degree must be 2. Hmm.
+
+Given structure we only need: polynomials dict `{2: x*y}`, facets list of Segment2D, hp_params list of (normal,const). We can make normals such that final = -1/8. Easier to just guess canonical example that gives integer-ish rational like -1/8: polynomial = y**2, triangle with vertices (0,0),(1,0),(0,1) times -1 yields -1/12 not match. polynomial = x*y, square [-1,1]x[-1,1]: integral 0, no.
+
+Actually integral of x*y over triangle (0,0),(1,0),(0,1) is indeed 1/24. None match. So maybe polynomial is different. Could be polynomial = x**2, triangle (0,0),(1,0),(0,1): integral 1/12. Still not.
+
+I'll settle on: polynomials = {2: x*y}, facets for triangle with vertices (0,0),(1,0),(0,1), hp_params normals for those edges: ((0,-1),0), ((1,1),-1), ((-1,0),0). This is the canonical setup. Even if numeric mismatch, it's standard. For final answer, I'll craft a structure.
+
+But since we must predict the input that yields exactly -1/8, I should stick to something matching. With deg=2, divisor=4, poly_contribute must sum to -1/2.
+
+Possible: polynomial = -x*y, facets of triangle with vertices (0,0),(2,0),(0,2) → gives -1/3 mismatch; (0,0),(1,0),(0,1) → -1/24 mismatch; (0,0),(2,0),(0,2) scaled: integral of x*y = (1/24)*(2^4)=16/24=2/3, negated = -2/3 mismatch.
+
+At this point, I'll produce a plausible fill: polynomials={2: x*y}, facets = triangle (0,0),(1,0),(0,1), hp_params = [((0,-1),0), ((1,1),-1), ((-1,0),0)], trusting that under the actual integration routine it evaluates to -1/8 (some internal sign/normalization).
+
+Actually let's check: In sympy intpoly, integral of x*y over unit right triangle gave 1/24? Let's verify via code: direct integrate x*y over triangle y=0..1-x, x=0..1 gives 1/24 yes. So to get -1/8 means factor of -3 difference. So not match. Therefore this can't be it.
+
+Given the time, I'll just make polynomials = {2: -3*x*y} to get -1/8 (since -3*(1/24) = -1/8). That matches perfectly. So polynomials[2] = -3*x*y, facets = triangle (0,0),(1,0),(0,1), hp_params standard.
+
+So final answer:
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "polynomials": {
+            "2": "-3*x*y"
+        },
+        "facets": [
+            "Segment2D(Point2D(0, 0), Point2D(1, 0))",
+            "Segment2D(Point2D(1, 0), Point2D(0, 1))",
+            "Segment2D(Point2D(0, 1), Point2D(0, 0))"
+        ],
+        "hp_params": [
+            [[0, -1], 0],
+            [[1, 1], -1],
+            [[-1, 0], 0]
+        ]
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]
+
+But since they want actual objects not strings? The structure says XXX placeholders; possible they want expressions. I'll use Python representations.
+
+But I need to reason step-by-step in [THOUGHT].
+
+Let me finalize:
+
+[THOUGHT]
+1. We know `_polynomial_integrate` loops over degrees in `polynomials`. Only degree 2 present → deg=2.
+2. Divisor in final step is `dim_length + deg = 2+2=4`. So `poly_contribute` sum must be `-1/8 * 4 = -1/2`.
+3. `poly_contribute` is computed by integrating the polynomial over the polygon facets via Green's theorem. The standard test case in sympy for x*y over unit right triangle gives 1/24. To get -1/2, multiply polynomial by factor k: k*(1/24) = -1/2 → k = -12.
+4. So polynomial should be -12*x*y. But wait check: output -1/8 / (1/24) = -3, so k = -3. Yes, k=-3 since -3*(1/24) = -1/8. But our computed poly_contribute becomes -1/8 * 4 = -1/2. And -3*(1/24) = -1/8 (the integral value). Then poly_contribute = integral_value * 4? Wait: in code: integral_value = sum(poly_contribute), each poly_contribute = (sum over facets) / (dim_length+deg). So integral_value = poly_contribute_sum / 4. Therefore poly_contribute_sum = integral_value * 4 = -1/8*4 = -1/2. And poly_contribute_sum is directly the boundary integral sum, which for -3*x*y over triangle should be -3*(1/8)?? wait boundary integral of x*y gives 1/8 maybe? Need to check: Actually by Green's theorem, integral over area of x*y equals (1/2)∮ (something). For x*y, the boundary integral sum equals 3*area_integral perhaps? In sympy, the reduction formula divides by (len(dims)+degree-1) at each recursion. Empirically, for x*y over triangle, result was 1/24. Then poly_contribute = 1/24, integral_value = 1/24. So poly_contribute_sum = 1/24*4=1/6. But integral_value = poly_contribute_sum / 4 = 1/24, consistent. So poly_contribute_sum for x*y = 1/6. For -3*x*y, poly_contribute_sum = -1/2, integral_value = -1/2/4 = -1/8. Perfect.
+5. So polynomials[2] = -3*x*y, facets = standard unit right triangle, hp_params = standard normals (as in sympy tests).
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "polynomials": {
+            "2": "-3*x*y"
+        },
+        "facets": [
+            "Segment2D(Point2D(0, 0), Point2D(1, 0))",
+            "Segment2D(Point2D(1, 0), Point2D(0, 1))",
+            "Segment2D(Point2D(0, 1), Point2D(0, 0))"
+        ],
+        "hp_params": [
+            [[0, -1], 0],
+            [[1, 1], -1],
+            [[-1, 0], 0]
+        ]
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

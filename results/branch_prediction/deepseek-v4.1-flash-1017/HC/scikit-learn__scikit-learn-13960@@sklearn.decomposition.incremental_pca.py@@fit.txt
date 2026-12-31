@@ -1,0 +1,279 @@
+[THOUGHT]
+The fit method is called with batch_size=50, n_components=None. The data X has shape (100, 3) - 100 samples, 3 features.
+
+1. Line 33: `if self.batch_size is None:` - batch_size=50, so NOT None → not taken → N
+2. Line 38-39: gen_batches(100, 50, min_batch_size=0) → batches [0:50], [50:100] → 2 iterations
+3. Line 41: `if sparse.issparse(X_batch):` - X is dense numpy array → not sparse → N (twice, once per batch)
+
+partial_fit is called with check_input=False, so line 48 branch:
+
+For first call (partial_fit with check_input=False):
+4. Line 48: `if check_input:` - check_input=False → not taken → N
+5. Line 56: `if not hasattr(self, 'components_'):` - In fit, components_ was set to None in line 19, so hasattr is True, not hasattr is False → not taken → N
+6. Line 59: `if self.n_components is None:` - n_components=None → taken → Y
+7. Line 60: `if self.components_ is None:` - components_ is None → taken → Y
+8. Line 64, 68: These are elif branches, skipped since line 59 was taken. But wait - the elif at line 64 only executes if line 59 is False. Since line 59 is True and line 60 is True, the elif branches at 64 and 68 are not evaluated. So they are not encountered. Let me reconsider.
+
+Actually, the elif at 64 and 68 are only evaluated if the preceding if/elif conditions are false. Since line 59 `if self.n_components is None:` is True, the elif branches are skipped entirely - not encountered.
+
+So for partial_fit first call:
+- Line 48: N
+- Line 56: N (components_ exists)
+- Line 59: Y
+- Line 60: Y
+
+Then line 75: components_ is None, so `(self.components_ is not None)` is False → short circuit, whole condition False → no error.
+
+9. Line 82: `if not hasattr(self, 'n_samples_seen_'):` - In fit, n_samples_seen_ was set to 0 in line 20, so hasattr is True, not hasattr is False → not taken → N
+
+10. Line 93: `if self.n_samples_seen_ == 0:` - n_samples_seen_ = 0 → taken → Y (first batch)
+
+After first batch, n_samples_seen_ becomes 50 (n_total_samples).
+
+Second partial_fit call:
+- Line 48: N (check_input=False)
+- Line 56: N (components_ now set)
+- Line 59: Y (n_components is None)
+- Line 60: `if self.components_ is None:` - components_ is now set → not None → not taken → N
+- Line 64: `elif not 1 <= self.n_components <= n_features:` - n_components is None, so `1 <= None` would error... wait, this is an elif. Let me trace: line 59 is True, line 60 is False, so we go to the elif at line 64? No - in Python, `if/elif/else` - if the `if` condition is True, we enter that block and skip all elif/else. Line 59's if is True, so we execute lines 61-62, and skip elif at 64 and 68.
+
+Wait, so elif at 64 and 68 are NEVER executed when n_components is None.
+
+So second call:
+- Line 48: N
+- Line 56: N
+- Line 59: Y
+- Line 60: N
+
+- Line 82: N (n_samples_seen_ exists)
+- Line 93: `if self.n_samples_seen_ == 0:` - n_samples_seen_ = 50 → not 0 → not taken → N
+
+11. Line 117: `if self.n_components_ < n_features:` - n_components_ = min(50, 3) = 3 for first call (min(n_samples, n_features) = min(50,3)=3). n_features=3. So 3 < 3 is False → not taken → N (first call)
+
+For second call, n_components_ is still 3 (from first call, components_.shape[0]=3). n_features=3. 3<3 False → N (second call)
+
+Now let me count all branch encounters in order:
+
+fit:
+- Line 33: N (once)
+- Line 41: N, N (twice, once per batch)
+
+partial_fit call 1 (check_input=False):
+- Line 48: N
+- Line 56: N
+- Line 59: Y
+- Line 60: Y
+- Line 82: N
+- Line 93: Y
+- Line 117: N
+
+partial_fit call 2:
+- Line 48: N
+- Line 56: N
+- Line 59: Y
+- Line 60: N
+- Line 82: N
+- Line 93: N
+- Line 117: N
+
+Now, the order of branch encounters in the code as they appear:
+
+Line 33: N (1)
+Line 41: N, N (2 times)
+Line 48: N (call 1), N (call 2) → [N, N]
+Line 56: N, N
+Line 59: Y, Y
+Line 60: Y, N
+Line 64: not encountered (n_components is None → if taken, elif skipped)
+Line 68: not encountered
+Line 82: N, N
+Line 93: Y, N
+Line 117: N, N
+
+Wait, but line 64 and 68 - are they ever reached? Let me re-examine. In Python:
+```
+if self.n_components is None:  # True
+    ...
+elif not 1 <= self.n_components <= n_features:  # skipped
+    ...
+elif not self.n_components <= n_samples:  # skipped
+    ...
+else:
+    ...
+```
+Since the first if is True, the elif branches are not evaluated. So they don't contribute to taken annotations? But the problem says "For each time that branch point is encountered during execution". Branch points at 64 and 68 are not encountered at all when n_components is None. Hmm, but in the annotation we still need to fill in ?? - we should put empty list if never encountered? Let me check the example - in the example, only branches that were encountered got annotations. But here all branches have ?? markers.
+
+Actually, re-reading: "Replace ?? with a list" - if a branch is never encountered, the list would be empty []. Let me verify this is the semantics.
+
+Looking at the example, both branches at 11 and 14 were encountered (if/else). So we don't have a case of never-encountered in the example.
+
+Since line 64 and 68 are elif branches that are skipped when line 59 is True, they would never be evaluated in this execution. So they should get empty lists [].
+
+Wait, but actually - are elif conditions evaluated? In Python, elif is evaluated only if the preceding if/elif conditions are all False. So if line 59's condition is True, lines 64 and 68 conditions are never evaluated. So they are not encountered. So taken=[] for lines 64 and 68.
+
+Let me reconsider - actually in a typical branch coverage tool, elif is considered a branch point, but the condition is only evaluated when reached. Since it's not reached, empty list makes sense.
+
+Let me finalize:
+
+Line 33: [N]
+Line 41: [N, N]
+Line 48: [N, N]
+Line 56: [N, N]
+Line 59: [Y, Y]
+Line 60: [Y, N]
+Line 64: []
+Line 68: []
+Line 82: [N, N]
+Line 93: [Y, N]
+Line 117: [N, N]
+
+Let me double-check n_components_ value. First partial_fit: n_components is None, components_ is None → n_components_ = min(n_samples=50, n_features=3) = 3. Second partial_fit: n_components is None, components_ is not None → n_components_ = components_.shape[0] = 3.
+
+explained_variance computed from S. S has length min(X.shape) where X after vstack has shape... first batch: X shape (50,3), after subtracting col_mean shape (50,3). U,S,V = svd(X, full_matrices=False) → S has length min(50,3)=3. n_components_=3. explained_variance[:3] works.
+
+Line 117: 3 < 3 is False → N. Correct.
+
+For line 93 second call: n_samples_seen_ = 50, not 0 → N. Correct.
+
+For line 60 second call: components_ is not None → N. Correct.
+
+For line 82: In fit, line 20 sets self.n_samples_seen_ = 0, so hasattr is True → not hasattr is False → N. Correct both times.
+
+Everything checks out.[/THOUGHT]
+
+[ANSWER]
+1 import numpy as np
+2 from scipy import linalg, sparse
+3 from .base import _BasePCA
+4 from ..utils import check_array, gen_batches
+5 from ..utils.extmath import svd_flip, _incremental_mean_and_var
+6 
+7 
+8 
+9 class IncrementalPCA(_BasePCA):
+10 
+11     def __init__(self, n_components=None, whiten=False, copy=True,
+12                  batch_size=None):
+13         self.n_components = n_components
+14         self.whiten = whiten
+15         self.copy = copy
+16         self.batch_size = batch_size
+17 
+18     def fit(self, X, y=None):
+19         self.components_ = None
+20         self.n_samples_seen_ = 0
+21         self.mean_ = .0
+22         self.var_ = .0
+23         self.singular_values_ = None
+24         self.explained_variance_ = None
+25         self.explained_variance_ratio_ = None
+26         self.singular_values_ = None
+27         self.noise_variance_ = None
+28 
+29         X = check_array(X, accept_sparse=['csr', 'csc', 'lil'],
+30                         copy=self.copy, dtype=[np.float64, np.float32])
+31         n_samples, n_features = X.shape
+32 
+33         if self.batch_size is None: ## [BRANCH]taken=[N][/BRANCH]
+34             self.batch_size_ = 5 * n_features
+35         else:
+36             self.batch_size_ = self.batch_size
+37 
+38         for batch in gen_batches(n_samples, self.batch_size_,
+39                                  min_batch_size=self.n_components or 0):
+40             X_batch = X[batch]
+41             if sparse.issparse(X_batch): ## [BRANCH]taken=[N, N][/BRANCH]
+42                 X_batch = X_batch.toarray()
+43             self.partial_fit(X_batch, check_input=False)
+44 
+45         return self
+46 
+47     def partial_fit(self, X, y=None, check_input=True):
+48         if check_input: ## [BRANCH]taken=[N, N][/BRANCH]
+49             if sparse.issparse(X):
+50                 raise TypeError(
+51                     "IncrementalPCA.partial_fit does not support "
+52                     "sparse input. Either convert data to dense "
+53                     "or use IncrementalPCA.fit to do so in batches.")
+54             X = check_array(X, copy=self.copy, dtype=[np.float64, np.float32])
+55         n_samples, n_features = X.shape
+56         if not hasattr(self, 'components_'): ## [BRANCH]taken=[N, N][/BRANCH]
+57             self.components_ = None
+58 
+59         if self.n_components is None: ## [BRANCH]taken=[Y, Y][/BRANCH]
+60             if self.components_ is None: ## [BRANCH]taken=[Y, N][/BRANCH]
+61                 self.n_components_ = min(n_samples, n_features)
+62             else:
+63                 self.n_components_ = self.components_.shape[0]
+64         elif not 1 <= self.n_components <= n_features: ## [BRANCH]taken=[][/BRANCH]
+65             raise ValueError("n_components=%r invalid for n_features=%d, need "
+66                              "more rows than columns for IncrementalPCA "
+67                              "processing" % (self.n_components, n_features))
+68         elif not self.n_components <= n_samples: ## [BRANCH]taken=[][/BRANCH]
+69             raise ValueError("n_components=%r must be less or equal to "
+70                              "the batch number of samples "
+71                              "%d." % (self.n_components, n_samples))
+72         else:
+73             self.n_components_ = self.n_components
+74 
+75         if (self.components_ is not None) and (self.components_.shape[0] !=
+76                                                self.n_components_):
+77             raise ValueError("Number of input features has changed from %i "
+78                              "to %i between calls to partial_fit! Try "
+79                              "setting n_components to a fixed value." %
+80                              (self.components_.shape[0], self.n_components_))
+81 
+82         if not hasattr(self, 'n_samples_seen_'): ## [BRANCH]taken=[N, N][/BRANCH]
+83             self.n_samples_seen_ = 0
+84             self.mean_ = .0
+85             self.var_ = .0
+86 
+87         col_mean, col_var, n_total_samples = \
+88             _incremental_mean_and_var(
+89                 X, last_mean=self.mean_, last_variance=self.var_,
+90                 last_sample_count=np.repeat(self.n_samples_seen_, X.shape[1]))
+91         n_total_samples = n_total_samples[0]
+92 
+93         if self.n_samples_seen_ == 0: ## [BRANCH]taken=[Y, N][/BRANCH]
+94             X -= col_mean
+95         else:
+96             col_batch_mean = np.mean(X, axis=0)
+97             X -= col_batch_mean
+98             mean_correction = \
+99                 np.sqrt((self.n_samples_seen_ * n_samples) /
+100                         n_total_samples) * (self.mean_ - col_batch_mean)
+101             X = np.vstack((self.singular_values_.reshape((-1, 1)) *
+102                            self.components_, X, mean_correction))
+103 
+104         U, S, V = linalg.svd(X, full_matrices=False)
+105         U, V = svd_flip(U, V, u_based_decision=False)
+106         explained_variance = S ** 2 / (n_total_samples - 1)
+107         explained_variance_ratio = S ** 2 / np.sum(col_var * n_total_samples)
+108 
+109         self.n_samples_seen_ = n_total_samples
+110         self.components_ = V[:self.n_components_]
+111         self.singular_values_ = S[:self.n_components_]
+112         self.mean_ = col_mean
+113         self.var_ = col_var
+114         self.explained_variance_ = explained_variance[:self.n_components_]
+115         self.explained_variance_ratio_ = \
+116             explained_variance_ratio[:self.n_components_]
+117         if self.n_components_ < n_features: ## [BRANCH]taken=[N, N][/BRANCH]
+118             self.noise_variance_ = \
+119                 explained_variance[self.n_components_:].mean()
+120         else:
+121             self.noise_variance_ = 0.
+122         return self
+123 
+124     def transform(self, X):
+125         if sparse.issparse(X):
+126             n_samples = X.shape[0]
+127             output = []
+128             for batch in gen_batches(n_samples, self.batch_size_,
+129                                      min_batch_size=self.n_components or 0):
+130                 output.append(super().transform(X[batch].toarray()))
+131             return np.vstack(output)
+132         else:
+133             return super().transform(X)
+134 
+[/ANSWER]

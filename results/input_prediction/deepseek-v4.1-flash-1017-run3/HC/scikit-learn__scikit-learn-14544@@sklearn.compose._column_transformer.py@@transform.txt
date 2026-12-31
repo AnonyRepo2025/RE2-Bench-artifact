@@ -1,0 +1,125 @@
+We are told the output is a 2D NumPy array:
+
+```
+[[0 2],
+ [1 4],
+ [2 6]]
+```
+
+This is an array of shape (3, 2). That means we start with `X` with 3 rows and some number of columns, apply transformers (or `passthrough`), and possibly a `remainder`, to get this result.
+
+---
+
+### Step 1 — Understand what transform does
+
+`transform()` in `ColumnTransformer`:
+- Checks the fitted state (`check_is_fitted(self, 'transformers_')`).
+- Does `_check_X(X)`.
+- Does `_validate_features`.
+- Calls `_fit_transform(X, None, _transform_one, fitted=True)`.
+- That calls `_iter(fitted=True)`, which iterates over `self.transformers_`.
+- For each transformer, applies `_transform_one(transformer, X[safe_indexing], ...)`.
+- These are then `hstack`ed.
+
+We want output shape `(3, 2)`.
+
+---
+
+### Step 2 — Consider a simple case
+
+Possible simplest: single transformer with `'passthrough'` for some columns, maybe no remainder change.
+
+But wait — For output to be exactly `[[0,2],[1,4],[2,6]]`:
+- Column 0: `[0, 1, 2]`
+- Column 1: `[2, 4, 6]`
+
+These look like one might be original feature and one might be doubled or something.
+
+Actually, note: if `X` had shape (3,2) columns `[ [0,2], [1,4], [2,6] ]`, and we just passed through all columns, output would be identical. That fits exactly.
+
+But here `ColumnTransformer` requires at least one transformer in `transformers`. Could be one transformer set to `'passthrough'` on both columns.
+
+---
+
+But "passthrough" during transform requires: `trans == 'passthrough'` in `_iter` with `replace_strings=True`, but in the fitted state `transformers_` might contain `'passthrough'` as transformer for given columns, then `_transform_one` is not called for passthrough? Wait check: in `_iter` with fitted=True and replace_strings=True, passthrough becomes a `FunctionTransformer(accept_sparse=True, check_inverse=False)`. So the transformer replaces with FunctionTransformer that just returns X. So output is same as input X[columns].
+
+So one scenario: one transformer name='pass', trans='passthrough', cols=[0,1] → returns X unchanged (since no remainder? But remainder might be empty or 'drop').
+
+If remainder='drop' and _remainder[2] is None (meaning no remaining columns, because all used), then that's fine.
+
+If remainder columns None because all used, `_remainder = ('remainder','drop',None)`. Then `transformers_` just has one entry: ('pass','passthrough',[0,1]).
+
+Then transform produces X as is → matches given output.
+
+---
+
+### Step 3 — Check attributes consistency
+
+During fit, `_n_features` = 2 (input X had 2 columns).
+
+`_columns` = [[0,1]] (list of column selections for each transformer during fit).
+
+`_feature_names_in` = None, because input X has no `.columns` (numpy array).
+
+`_remainder` = ('remainder', 'drop', None) because all columns used and remainder='drop'.
+
+`sparse_output_` = False, since output not sparse.
+
+`transformers_` = [('pass','passthrough',[0,1])].
+
+`transformers` in `__init__` would have been [('pass','passthrough',[0,1])].
+
+`remainder='drop'`, `sparse_threshold=0.3`, `n_jobs=None`, `transformer_weights=None`, `verbose=False`. These are defaults.
+
+---
+
+### Step 4 — Input X for transform
+
+At transform time, X is also shape (3,2): exactly `[[0,2],[1,4],[2,6]]`.
+
+Check `_validate_features`: 
+- `self._n_features`=2, X.shape[1]=2 → ok.
+- `_feature_names_in` is None and X_feature_names is None → early return, ok.
+
+Then `_validate_column_callables` not called in transform (only in fit).
+
+No remainder columns: `self._remainder[2] is None` → skip column order check.
+
+Then `Xs` = [ X[ :, [0,1] ] ] = original X (shape (3,2)).
+
+Then `_validate_output` passes (2D).
+
+Then `_hstack`: `sparse_output_` False → convert to dense (already dense) → `np.hstack([X])` → same X.
+
+Output matches.
+
+---
+
+Thus, we can choose X exactly equal to output.
+
+---
+
+[INPUT]
+```
+{
+    "self": {
+        "transformers": [["pass", "passthrough", [0, 1]]],
+        "remainder": "drop",
+        "sparse_threshold": 0.3,
+        "n_jobs": null,
+        "transformer_weights": null,
+        "verbose": false,
+        "_feature_names_in": null,
+        "_columns": [[0, 1]],
+        "_n_features": 2,
+        "_remainder": ["remainder", "drop", null],
+        "sparse_output_": false,
+        "transformers_": [["pass", "passthrough", [0, 1]]]
+    },
+    "args": {
+        "X": [[0, 2], [1, 4], [2, 6]]
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

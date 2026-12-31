@@ -1,0 +1,137 @@
+We need to infer the original `Quaternion` and the parameters for `to_euler` that produce:
+
+- Output angles: `[2*atan2(sin(phi/2), cos(phi/2)), 2*atan2(0, sqrt(sin(phi/2)**2 + cos(phi/2)**2)), 0]`
+
+The second angle formula:  
+`2 * atan2(sqrt(c² + d²), sqrt(a² + b²))` is the general `angles1` when `avoid_square_root=False` (default).
+
+If the second output simplifies to `2*atan2(0, sqrt(sin²+cos²))`, then that means in `a,b,c,d` (for whichever axes config) we have `c = 0, d = 0`. Then `sqrt(c²+d²)=0`, so first arg inside atan2 is 0.
+
+Also, `a² + b²` inside sqrt is `sin²(phi/2) + cos²(phi/2)`. So `a = cos(phi/2), b = sin(phi/2)` (or vice versa), with unit magnitude. The norm squared should be 1.
+
+But the third output is `0`. If `seq` chosen gives extrinsic=True, then for case 1 (`c=0, d=0`), returns `(angles2, angles1, angles0)` where angles2= 2*atan2(b,a) or similar. This matches:  
+First = 2*atan2(sin(phi/2), cos(phi/2)) => suggests `b=sin(phi/2), a=cos(phi/2)`.
+
+Third=0 → For case=1, extrinsic=False yields angles2=0, extrinsic=True yields angles2=2*atan2(b,a). Wait, but output third = 0.  
+Check code for case=1:  
+if extrinsic: angles0=0, angles2=2*atan2(b,a)  
+else: angles0=2*atan2(b,a), angles2=0  
+Then returns: for extrinsic: (angles2, angles1, angles0) => (2*atan2(b,a), angles1, 0).  
+Here first is 2*atan2(sin, cos), third=0. Perfect.
+
+So seq is extrinsic (lowercase). It must be one where c=0,d=0, a=cos(phi/2),b=sin(phi/2).  
+Case=1 requires c=0,d=0. In mapping:
+
+For seq: i,j,k = indices of given seq lower. i = index+1 etc. symmetric if i==k.  
+
+Test usual ‘xyz’: i=1,j=2,k=3, extrinsic=True, symmetric=False.  
+Then elements: a=self.a, b=elements[1]=self.b, c=elements[2]=self.c, d=elements[3]*sign. sign = (1-2)*(2-3)*(3-1)//2 = (-1)*(-1)*2//2=1. So d=self.d*1.
+
+After “if not symmetric” transform: (a,b,c,d) = (a-c, b+d, c+a, d-b). So new c=old c+old a. This needs to be 0 ⇒ old c = -old a. Also new d=old d - old b = 0 ⇒ old d = old b.
+
+We want final a=cos(phi/2), b=sin(phi/2).  
+new a = old a - old c = old a - (-old a)=2*old a = cos(phi/2) ⇒ old a=cos(phi/2)/2?? Not right—that’d fail unless quaternion normalized? They probably had old a=cos(phi/2), old c=-cos(phi/2) leads new a=cos(phi/2)-(-cos(phi/2))=2cos(phi/2)—wrong.
+
+Wait maybe better: Maybe they choose seq where symmetric=True, so no transform. Then a=old a, b=old b, c=old c, d=old d*sign. If we want c=0,d=0 then old c=0,old d=0, and a=cos(phi/2), b=sin(phi/2). symmetric seq means i==k, avoid square root default false => angles1 formula unchanged. Case=1: c=0,d=0 true. For symmetric, sign formula? sign= (i-j)*(j-k)*(k-i)//2 = (i-j)*(j-i)*(i-i=0)//2=0. Then d=0 always because elements[k]*0=0. So d=0 automatically for symmetric seq! So need c=0 → elements[j]=0. Choose seq symmetric: e.g. ‘xyx’ or ‘xzx’ (consecutive axes different? i=j? No: they differ). ‘xyx’: i=1,j=2,k=1 ⇒ symmetric=True, k=6-1-2=3. elements = [a,b,c,d] original. Then new b=elements[1]=old b, c=elements[2]=old c, d=elements[3]*0=0. c=old c must be 0. We want a=cos(phi/2), b=sin(phi/2). So old a=cos, old b=sin, old c=0, old d=anything (since multiplied by 0). Norm=1.
+
+Case=1 then c=0,d=0 ⇒ yes.
+
+Then angles0=2*atan2(b,a) for extrinsic? Wait seq lowercase ⇒ extrinsic true. Then case=1 extrinsic=True ⇒ angles0=0, angles2=2*atan2(b,a). Return (angles2, angles1, angles0) = (2*atan2(b,a), angles1, 0).
+
+That matches: first=2*atan2(sin,cos), third=0. angles1=2*atan2(sqrt(c²+d²)=0, sqrt(a²+b²)=sqrt(sin²+cos²)). Perfect. So seq=‘xyx’ (or symmetric extrinsic). 
+
+Check: ‘xyx’ lowercase, length 3, axes differ consecutively? i=’x’,j=’y’,k=’x’: i≠j,j≠k? j=’y’,k=’x’ yes differ; i==k symmetric. Valid extrinsic.
+
+So likely self is Quaternion(cos(phi/2), sin(phi/2), 0, 0) (a,b,c,d). d can be anything since times 0; maybe 0.
+
+Other params: angle_addition default True? Check output: first=2*atan2(sin,cos) exactly matches 2*atan2(b,a) - maybe b=sin(phi/2),a=cos(phi/2) no angle addition effect? Wait 2*atan2(b,a) given a=cos,b=sin.
+
+But angle_addition default True doesn’t change case=1: angles0 and angles2 are simple 2*atan2. Yes.
+
+avoid_square_root=False gives the sqrt formula.
+
+So args: seq=“xyx”, angle_addition=True, avoid_square_root=False.
+
+But _norm attribute? Might be None initially, gets computed. _real_field maybe True default? The structure: “_real_field”: XXX, “_norm”: XXX. Typically _norm=None until accessed, _real_field=True? Not sure maybe True by default.
+
+Let’s think: Output expression for a,b: cos(phi/2), sin(phi/2). Probably they constructed Quaternion(cos(phi/2), sin(phi/2), 0, 0). Norm=1. _real_field maybe True.
+
+So final:
+
+[INPUT]
+{
+    "self": {
+        "_real_field": true,
+        "_norm": null
+    },
+    "args": {
+        "seq": "xyx",
+        "angle_addition": true,
+        "avoid_square_root": false
+    },
+    "kwargs": {}
+}
+
+But in structure: “_real_field”: XXX, “_norm”: XXX. Self also might have args? But structure given only shows _real_field, _norm. Possibly _norm stored as None initially; _real_field default True.
+
+Maybe _norm set to 1? Because might have called norm() during is_zero_quaternion check inside to_euler: to_euler calls self.is_zero_quaternion(), which calls self.norm(). If _norm was None, norm computes and returns sqrt(...) but does not set _norm? Wait code:
+
+def norm(self):
+    if self._norm is None:
+        q=self
+        return sqrt(...)
+    return self._norm
+
+It does not cache! So _norm stays None even after call.
+
+Thus _norm=None.
+
+_real_field likely True.
+
+Thus best guess.
+
+Final answer:
+
+[INPUT]
+{
+    "self": {
+        "_real_field": true,
+        "_norm": null
+    },
+    "args": {
+        "seq": "xyx",
+        "angle_addition": true,
+        "avoid_square_root": false
+    },
+    "kwargs": {}
+}
+[/INPUT]
+
+But do they want actual phi? No, symbolic phi.
+
+Yes, done.  
+
+However could seq be “yxy” etc? Essential symmetric with c=0. But ‘xyx’ seems simple. Check output sign? Not affecting case=1? Possibly ‘xyx’ yields sign=0 as discussed. Any sym seq works, but ‘xyx’ is simplest.
+
+Also, from output order (angles2,angles1,angles0), we have angles2=2*atan2(b,a), angles1=..., angles0=0. Yes.
+
+Seems correct.
+
+[THOUGHT done.]
+
+I’ll present final.  
+
+[INPUT]
+{
+    "self": {
+        "_real_field": true,
+        "_norm": null
+    },
+    "args": {
+        "seq": "xyx",
+        "angle_addition": true,
+        "avoid_square_root": false
+    },
+    "kwargs": {}
+}
+[/INPUT]

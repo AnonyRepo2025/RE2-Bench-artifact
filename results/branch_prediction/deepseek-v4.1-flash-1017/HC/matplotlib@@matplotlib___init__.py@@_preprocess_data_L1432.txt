@@ -1,0 +1,122 @@
+[THOUGHT]
+We need to trace `_preprocess_data` execution with the given input.
+
+1. Line 8: `if func is None:` — func is the function `func_kwargs`, not None → branch not taken → `N`.
+
+2. Line 13-17: We inspect the signature of `func_kwargs`. Need to determine its parameters to know which branches at lines 19, 21 are taken.  
+   The input only tells us it's `test_compiletime_checks.<locals>.func_kwargs`. Typically, in Matplotlib test code, `func_kwargs` is defined as `def func_kwargs(ax, x, y, **kwargs): ...` or similar.  
+   But from the name `func_kwargs`, likely has `**kwargs` and maybe no `*args`.  
+   Need to infer: If it has `*args` and `**kwargs`, both would be taken for each parameter. But for each parameter in `params`, we check:
+   - If `p.kind is VAR_POSITIONAL` → Y if that param is `*args`.
+   - elif `p.kind is VAR_KEYWORD` → Y if that param is `**kwargs`.
+
+   Since the function is named `func_kwargs`, it probably has `**kwargs` but not `*args`. So for each param:  
+   - First param `ax` (POSITIONAL_OR_KEYWORD): line 19 false → N, line 21 false → N (goes to else).  
+   - Then `x` (POSITIONAL_OR_KEYWORD): N, N.  
+   - Then `y` (POSITIONAL_OR_KEYWORD): N, N.  
+   - Then `**kwargs` (VAR_KEYWORD): line 19 false → N, line 21 true → Y.
+
+   But without explicit signature, we assume typical test: `def func_kwargs(ax, x, y, **kwargs)`.  
+   That gives 4 parameters: 3 normal, 1 VAR_KEYWORD.
+
+   So branch at line 19 taken: [N, N, N, N] (all false for VAR_POSITIONAL).  
+   Branch at line 21 taken: [N, N, N, Y] (only last is VAR_KEYWORD).
+
+3. Line 26: `if varkwargs_name:` — varkwargs_name was set to "kwargs" (non-None string) → truthy → taken → Y.  
+   Else branch line 28 not executed → but we still annotate line 28? The code has `else:` branch marker. Since line 26 is taken, line 28 is not taken → N.
+
+4. No other branches in the outer function (the inner function branches at lines 42, 54, 55, 57, 58, 61, 68 are not executed during this call because we only define inner, not call it). So only annotate the branches encountered during this call.
+
+Wait: The branch markers are only at lines 8, 19, 21, 26, 28. So we only fill those.
+
+Thus:
+- Line 8: N
+- Line 19: N, N, N, N
+- Line 21: N, N, N, Y
+- Line 26: Y
+- Line 28: N
+
+Double-check: Does `params` include `ax`? Yes, `ax` is first param, then `x`, `y`, then `**kwargs`. That's 4 params. So branch at line 19: 4 times N. Branch at line 21: 4 times, last is Y.
+
+Final answer.
+[/THOUGHT]
+
+[ANSWER]
+1 import functools
+2 import inspect
+3 from inspect import Parameter
+4 from . import _api, _version, cbook, _docstring, rcsetup
+5 
+6 def _preprocess_data(func=None, *, replace_names=None, label_namer=None):
+7 
+8     if func is None: ## [BRANCH]taken=[N][/BRANCH]
+9         return functools.partial(
+10             _preprocess_data,
+11             replace_names=replace_names, label_namer=label_namer)
+12 
+13     sig = inspect.signature(func)
+14     varargs_name = None
+15     varkwargs_name = None
+16     arg_names = []
+17     params = list(sig.parameters.values())
+18     for p in params:
+19         if p.kind is Parameter.VAR_POSITIONAL: ## [BRANCH]taken=[N, N, N, N][/BRANCH]
+20             varargs_name = p.name
+21         elif p.kind is Parameter.VAR_KEYWORD: ## [BRANCH]taken=[N, N, N, Y][/BRANCH]
+22             varkwargs_name = p.name
+23         else:
+24             arg_names.append(p.name)
+25     data_param = Parameter("data", Parameter.KEYWORD_ONLY, default=None)
+26     if varkwargs_name: ## [BRANCH]taken=[Y][/BRANCH]
+27         params.insert(-1, data_param)
+28     else: ## [BRANCH]taken=[N][/BRANCH]
+29         params.append(data_param)
+30     new_sig = sig.replace(parameters=params)
+31     arg_names = arg_names[1:]
+32 
+33     assert {*arg_names}.issuperset(replace_names or []) or varkwargs_name, (
+34         "Matplotlib internal error: invalid replace_names "
+35         f"({replace_names!r}) for {func.__name__!r}")
+36     assert label_namer is None or label_namer in arg_names, (
+37         "Matplotlib internal error: invalid label_namer "
+38         f"({label_namer!r}) for {func.__name__!r}")
+39 
+40     @functools.wraps(func)
+41     def inner(ax, *args, data=None, **kwargs):
+42         if data is None:
+43             return func(
+44                 ax,
+45                 *map(cbook.sanitize_sequence, args),
+46                 **{k: cbook.sanitize_sequence(v) for k, v in kwargs.items()})
+47 
+48         bound = new_sig.bind(ax, *args, **kwargs)
+49         auto_label = (bound.arguments.get(label_namer)
+50                       or bound.kwargs.get(label_namer))
+51 
+52         for k, v in bound.arguments.items():
+53             if k == varkwargs_name:
+54                 for k1, v1 in v.items():
+55                     if replace_names is None or k1 in replace_names:
+56                         v[k1] = _replacer(data, v1)
+57             elif k == varargs_name:
+58                 if replace_names is None:
+59                     bound.arguments[k] = tuple(_replacer(data, v1) for v1 in v)
+60             else:
+61                 if replace_names is None or k in replace_names:
+62                     bound.arguments[k] = _replacer(data, v)
+63 
+64         new_args = bound.args
+65         new_kwargs = bound.kwargs
+66 
+67         args_and_kwargs = {**bound.arguments, **bound.kwargs}
+68         if label_namer and "label" not in args_and_kwargs:
+69             new_kwargs["label"] = _label_from_arg(
+70                 args_and_kwargs.get(label_namer), auto_label)
+71 
+72         return func(*new_args, **new_kwargs)
+73 
+74     inner.__doc__ = _add_data_doc(inner.__doc__, replace_names)
+75     inner.__signature__ = new_sig
+76     return inner
+77 
+[/ANSWER]

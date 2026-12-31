@@ -1,0 +1,158 @@
+[THOUGHT]
+We need to trace _preprocess_data with func being a function (not None), replace_names=["x","y"], label_namer=None.
+
+Line 8: `if func is None:` → func is given, so not taken → 'N'.
+
+Then we inspect the function's parameters. The function name is `func_kwargs`. We don't know its exact signature, but the name suggests it takes **kwargs. However, the problem does not give explicit signature. We need to infer from branch outcomes in the loop. But we don't have the actual function source. Let's consider typical `func_kwargs` used in matplotlib tests. Likely it has signature `def func_kwargs(x, y, **kwargs)` or similar? Actually, in matplotlib test_compiletime_checks, there are functions like:
+```
+def func_kwargs(data=None, **kwargs): ...
+```
+Wait, no. Let's think: The function is passed to _preprocess_data. The decorator adds a `data` keyword-only parameter. The loop over params decides varargs_name and varkwargs_name. Without actual signature, we can't be sure. But we can look at how the code is used: `func_kwargs` suggests it uses **kwargs. Possibly no *args. Likely parameters: maybe (x, y, **kwargs). In tests, they check that replace_names are valid. The assert at line 33 requires that arg_names (excluding first param, which is ax) is superset of replace_names or varkwargs_name is truthy. Here replace_names=["x","y"]. If the function has **kwargs, then varkwargs_name is set, so assert passes regardless. If no **kwargs, then arg_names must include x and y. The function name `func_kwargs` strongly hints **kwargs. So likely varkwargs_name is not None.
+
+So in loop:
+- p.kind is VAR_POSITIONAL? Probably no *args. So first branch (line 19) not taken → 'N'.
+- p.kind is VAR_KEYWORD? For **kwargs parameter, yes taken → 'Y'.
+- else branch for normal params, taken for each normal param (like x, y, and maybe others). But we need to count branch instances per line. The loop iterates over each parameter. For each param, we check line 19 (if VAR_POSITIONAL) and line 21 (elif VAR_KEYWORD). The else is not a branch marker, so we only annotate lines 19 and 21 for each parameter encountered.
+
+We need to know the exact parameter list to count how many times line 19 and line 21 are evaluated. The function likely has parameters: maybe (x, y, **kwargs). That would be 3 parameters. For each: check VAR_POSITIONAL (N for all), then check VAR_KEYWORD (N for x, N for y, Y for kwargs). So line 19 gets 'N','N','N' → ['N','N','N']. Line 21 gets 'N','N','Y' → ['N','N','Y'].
+
+But we must confirm the function signature. The input does not specify. However, the test name `func_kwargs` strongly suggests it's defined with **kwargs. Let's assume params are (x, y, **kwargs). Then after loop, varkwargs_name = 'kwargs', varargs_name = None.
+
+Line 26: `if varkwargs_name:` → 'kwargs' is truthy → taken 'Y'.
+Line 28: else → not taken 'N'.
+
+So branch outcomes:
+Line 8: N
+Line 19: N, N, N (three parameters)
+Line 21: N, N, Y
+Line 26: Y
+Line 28: N
+
+But wait: what if the function has only **kwargs? Then params would be just [**kwargs]. Then loop runs once: line 19 N, line 21 Y. Then line 26 Y, line 28 N. But the function name `func_kwargs` might be defined as `def func_kwargs(**kwargs)`. That's possible. But then replace_names=["x","y"] would not be in arg_names (arg_names empty after removing first param? Actually arg_names starts as list of param names, then line 31 arg_names = arg_names[1:] removes first param. If params only **kwargs, arg_names = ['kwargs'] then [1:] gives empty list. Then assert {*arg_names}.issuperset(replace_names) or varkwargs_name → empty set superset of ['x','y'] is False, but varkwargs_name is 'kwargs' truthy, so assert passes. So that works.
+
+But which is more likely? The test function is named `func_kwargs`, probably defined as `def func_kwargs(x, y, **kwargs):` in the test to check replace_names behavior with kwargs. Actually in matplotlib test_compiletime_checks, there is a test `test_preprocess_data` which defines functions like:
+```
+def func_kwargs(data=None, **kwargs): ...
+```
+No, that's not right. Let's recall: _preprocess_data is used as decorator. The test probably defines a function with some signature to test the decorator. The name `func_kwargs` suggests it uses **kwargs. But it might also have some positional args. Without the source, we must guess from typical test patterns. However, the input does not provide the function definition, so we cannot know for sure. But the problem expects a deterministic answer. Perhaps the function is defined in the same test file as having parameters (x, y, **kwargs). That's a common pattern to test replace_names with kwargs and non-kwargs. Let's assume that.
+
+Alternatively, maybe the function is defined as `def func_kwargs(data=None, **kwargs):` but that would have 'data' as first param? Wait, the first param is ax. In _preprocess_data, inner signature is (ax, *args, data=None, **kwargs). The original func is called with ax as first argument. So original func likely has ax as first parameter. In test, they might define `def func_kwargs(ax, x, y, **kwargs):`. That seems plausible. Then params: ax, x, y, **kwargs. Loop over 4 params: line 19: N,N,N,N; line 21: N,N,N,Y. Then arg_names after line 31: ['x','y'] (since ax removed). Then assert superset of ['x','y'] is True, or varkwargs_name truthy. So both true. So that works.
+
+Thus, branch outcomes: line 19: four N's. line 21: three N's then Y. line 26: Y. line 28: N.
+
+But wait: the loop is `for p in params:`. The number of iterations equals number of parameters. We need to know exact number. The function name `func_kwargs` doesn't tell us number of positional args. Could be just `def func_kwargs(ax, **kwargs):` → params: ax, **kwargs → 2 iterations. Then line 19: N,N; line 21: N,Y. Then arg_names after removal: empty. Then assert: empty superset of ['x','y'] is False, but varkwargs_name truthy → passes. So that also works. But then replace_names=["x","y"] would not be in arg_names, but since varkwargs_name exists, it's allowed. That is a valid test case. Which one is more likely? The test might specifically test that replace_names can include names not in arg_names if **kwargs present. So function could be `def func_kwargs(ax, **kwargs):`. But then why name it func_kwargs? Maybe to indicate it only has **kwargs. But then replace_names=["x","y"] would be replaced in kwargs. That's a good test.
+
+We need to decide. The problem statement does not provide the function definition, so we must infer from the input. The input gives the function object repr: `<function test_compiletime_checks.<locals>.func_kwargs at 0x7a04cf353880>`. It's a local function inside test_compiletime_checks. In matplotlib's test_compiletime_checks.py, there is a test `test_preprocess_data` that defines several functions. Let me recall: I've seen matplotlib code. There is a test that defines:
+
+```
+def func_positional(ax, x, y): ...
+def func_kwargs(ax, **kwargs): ...
+def func_varargs(ax, *args): ...
+def func_varkwargs(ax, **kwargs): ...
+```
+
+Actually, I'm not sure. But the name `func_kwargs` likely means it has **kwargs. It might also have some positional args. However, the test `test_compiletime_checks` probably checks that invalid replace_names or label_namer raise errors. But here replace_names=["x","y"] and label_namer=None. So it's a valid case. The function `func_kwargs` is probably defined as `def func_kwargs(ax, **kwargs):` to test that replace_names can be arbitrary when **kwargs is present. That is a common pattern. If it had x and y as positional, then replace_names would be a subset of arg_names, which is also valid but less interesting for testing the varkwargs_name condition. The assert at line 33 has `or varkwargs_name`, so they want to test that when varkwargs_name is present, the superset check is bypassed. So the function should have **kwargs and NOT have x and y as named parameters. So likely `def func_kwargs(ax, **kwargs):`. That gives params: ax, **kwargs. So loop iterations: 2.
+
+Thus:
+- Iteration 1: p=ax. line 19: p.kind is VAR_POSITIONAL? No → 'N'. line 21: p.kind is VAR_KEYWORD? No → 'N'.
+- Iteration 2: p=**kwargs. line 19: No → 'N'. line 21: Yes → 'Y'.
+
+So line 19: ['N', 'N']
+line 21: ['N', 'Y']
+
+Then line 26: varkwargs_name='kwargs' truthy → 'Y'
+line 28: else → 'N'
+
+Line 8: func is not None → 'N'
+
+Thus final branch annotations:
+Line 8: [N]
+Line 19: [N, N]
+Line 21: [N, Y]
+Line 26: [Y]
+Line 28: [N]
+
+Let's double-check if there's any other branch markers? Only those lines have [BRANCH]. So we annotate accordingly.
+
+Now produce the answer with exact line numbers and code preserved.
+[/THOUGHT]
+
+[ANSWER]
+1 import functools
+2 import inspect
+3 from inspect import Parameter
+4 from . import _api, _version, cbook, _docstring, rcsetup
+5 
+6 def _preprocess_data(func=None, *, replace_names=None, label_namer=None):
+7 
+8     if func is None: ## [BRANCH]taken=[N][/BRANCH]
+9         return functools.partial(
+10             _preprocess_data,
+11             replace_names=replace_names, label_namer=label_namer)
+12 
+13     sig = inspect.signature(func)
+14     varargs_name = None
+15     varkwargs_name = None
+16     arg_names = []
+17     params = list(sig.parameters.values())
+18     for p in params:
+19         if p.kind is Parameter.VAR_POSITIONAL: ## [BRANCH]taken=[N, N][/BRANCH]
+20             varargs_name = p.name
+21         elif p.kind is Parameter.VAR_KEYWORD: ## [BRANCH]taken=[N, Y][/BRANCH]
+22             varkwargs_name = p.name
+23         else:
+24             arg_names.append(p.name)
+25     data_param = Parameter("data", Parameter.KEYWORD_ONLY, default=None)
+26     if varkwargs_name: ## [BRANCH]taken=[Y][/BRANCH]
+27         params.insert(-1, data_param)
+28     else: ## [BRANCH]taken=[N][/BRANCH]
+29         params.append(data_param)
+30     new_sig = sig.replace(parameters=params)
+31     arg_names = arg_names[1:]
+32 
+33     assert {*arg_names}.issuperset(replace_names or []) or varkwargs_name, (
+34         "Matplotlib internal error: invalid replace_names "
+35         f"({replace_names!r}) for {func.__name__!r}")
+36     assert label_namer is None or label_namer in arg_names, (
+37         "Matplotlib internal error: invalid label_namer "
+38         f"({label_namer!r}) for {func.__name__!r}")
+39 
+40     @functools.wraps(func)
+41     def inner(ax, *args, data=None, **kwargs):
+42         if data is None:
+43             return func(
+44                 ax,
+45                 *map(cbook.sanitize_sequence, args),
+46                 **{k: cbook.sanitize_sequence(v) for k, v in kwargs.items()})
+47 
+48         bound = new_sig.bind(ax, *args, **kwargs)
+49         auto_label = (bound.arguments.get(label_namer)
+50                       or bound.kwargs.get(label_namer))
+51 
+52         for k, v in bound.arguments.items():
+53             if k == varkwargs_name:
+54                 for k1, v1 in v.items():
+55                     if replace_names is None or k1 in replace_names:
+56                         v[k1] = _replacer(data, v1)
+57             elif k == varargs_name:
+58                 if replace_names is None:
+59                     bound.arguments[k] = tuple(_replacer(data, v1) for v1 in v)
+60             else:
+61                 if replace_names is None or k in replace_names:
+62                     bound.arguments[k] = _replacer(data, v)
+63 
+64         new_args = bound.args
+65         new_kwargs = bound.kwargs
+66 
+67         args_and_kwargs = {**bound.arguments, **bound.kwargs}
+68         if label_namer and "label" not in args_and_kwargs:
+69             new_kwargs["label"] = _label_from_arg(
+70                 args_and_kwargs.get(label_namer), auto_label)
+71 
+72         return func(*new_args, **new_kwargs)
+73 
+74     inner.__doc__ = _add_data_doc(inner.__doc__, replace_names)
+75     inner.__signature__ = new_sig
+76     return inner
+77 
+[/ANSWER]

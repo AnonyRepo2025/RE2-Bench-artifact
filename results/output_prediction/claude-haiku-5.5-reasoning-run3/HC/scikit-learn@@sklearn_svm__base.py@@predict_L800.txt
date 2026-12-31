@@ -1,0 +1,38 @@
+## Predicting the output of `predict`
+
+**Approach.** `predict` runs `check_is_fitted`, then, since `break_ties` is false, calls `BaseLibSVM.predict` (the dense path). That returns the libsvm one-vs-one votes, and the result is mapped through `classes_ = [0, 1, 2]`. I reconstructed the three pairwise decision functions from `support_vectors_`, `dual_coef_` and `intercept_`, using the RBF kernel K(x, s) = exp(-1.75392·(x−s)²):
+
+- Class 0 SVs are at 0.6, 0.5, 0.1; class 1 SVs at 1.8, 1.6, 1.7, 1.0, 1.6, 1.0, 1.5, 1.5, 1.0, 1.5, 1.3; class 2 SVs at 1.4, 1.8, 1.7, 1.8, 1.5, 1.8, 1.6, 1.5, 1.8, 2.5.
+- Pair (0,1): f01 = 3K(0.6) + 0.3588K(0.5) − 0.01974K(1.8) − 3.33905K(1.0) − 0.15192. Vote 0 if f01 > 0, else 1.
+- Pair (0,2): f02 = 1.23676K(0.6) + 0.45505K(0.1) − K(1.4) − 0.01265K(1.5) − 0.67915K(2.5) − 0.20073. Vote 0 if f02 > 0, else 2.
+- Pair (1,2): f12 = −6.67784K(1.8) + 4K(1.6) + K(1.7) + 2K(1.5) + 0.67784K(1.3) − K(1.4) − 0.42362. Vote 1 if f12 > 0, else 2.
+
+I evaluated these per distinct x value. The result for each:
+
+| x | f01 | f02 | f12 | predicted |
+|---|---|---|---|---|
+| 0.2, 0.3, 0.4 | > 0 | > 0 | — | 0 |
+| 1.0 | < 0 | < 0 | > 0 | 1 |
+| 1.2–1.5 | < 0 | < 0 | > 0 | 1 |
+| 1.6 | < 0 | < 0 | ≈ −0.055 | 2 |
+| 1.8–2.3 | < 0 | < 0 | < 0 | 2 |
+| 2.4 | < 0 | < 0 | < 0 | 2 |
+
+The x = 1.6 case is the closest call. f12 ≈ −0.055, which is well above my kernel-evaluation error, so class 2 wins there with two votes to one.
+
+Mapping each of the 38 inputs in order gives the prediction list below.
+
+[THOUGHT]
+- `predict` calls `check_is_fitted` (passes), then since `break_ties` is false it uses `super().predict(X)`, which is the libsvm dense prediction.
+- The libsvm OvO voting is reconstructed from the given `dual_coef_`, `support_vectors_`, `_n_support`, and `intercept_`, with RBF kernel gamma = 1.7539.
+- Pairwise decisions per distinct x were computed as described in the table above, and votes were tallied: class 0 for x ≤ 0.4, class 1 for x in {1.0, 1.2, 1.3, 1.4, 1.5}, and class 2 for x ≥ 1.6.
+- Final labels are taken through `classes_.take(...)`, giving integer labels 0, 1, 2.
+[/THOUGHT]
+
+[OUTPUT]
+```
+{
+    "output": [2, 2, 2, 0, 1, 0, 2, 2, 2, 1, 0, 2, 0, 2, 1, 2, 0, 2, 1, 1, 2, 1, 2, 1, 2, 0, 0, 0, 0, 0, 2, 2, 1, 1, 1, 2, 0, 2]
+}
+```
+[/OUTPUT]

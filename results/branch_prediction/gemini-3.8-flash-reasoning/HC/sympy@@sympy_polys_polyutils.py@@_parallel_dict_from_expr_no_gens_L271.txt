@@ -1,0 +1,124 @@
+[THOUGHT]
+The function `_parallel_dict_from_expr_no_gens(exprs, opt)` is called with:
+- `exprs`: `[w**2 + x**2 - y**2 - z**2, 1]`
+- `opt`: `{}` (empty Options object with default values)
+
+1. Option checks (lines 6-15):
+- Line 6: `opt.domain` is None -> `['N']`
+- Line 9: `opt.extension` is None -> `['N']`
+- Line 12: `opt.greedy` is False, so `False is not False` is False -> `['N']`
+- Line 15: `else:` -> `['Y']`
+
+2. First loop (lines 21-48):
+- Expr 1: `w**2 + x**2 - y**2 - z**2`
+  - Line 24: `expr.is_Equality` is False -> 'N'
+  - The terms in `Add.make_args(expr)` are canonically sorted by `default_sort_key`.
+    `Mul` has class priority before `Pow` (`'Mul' < 'Pow'`), and symbols are ordered alphabetically:
+    Terms: `-y**2`, `-z**2`, `w**2`, `x**2`.
+    - Term 1: `-y**2` -> factors `(-1, y**2)`
+      - factor `-1`: Line 31 taken -> 'Y'
+      - factor `y**2`: Line 31 not taken -> 'N', Line 34 taken -> 'Y', Line 37 not taken (`exp=2 >= 0`) -> 'N'
+    - Term 2: `-z**2` -> factors `(-1, z**2)`
+      - factor `-1`: Line 31 taken -> 'Y'
+      - factor `z**2`: Line 31 not taken -> 'N', Line 34 taken -> 'Y', Line 37 not taken -> 'N'
+    - Term 3: `w**2` -> factor `(w**2,)`
+      - factor `w**2`: Line 31 not taken -> 'N', Line 34 taken -> 'Y', Line 37 not taken -> 'N'
+    - Term 4: `x**2` -> factor `(x**2,)`
+      - factor `x**2`: Line 31 not taken -> 'N', Line 34 taken -> 'Y', Line 37 not taken -> 'N'
+
+- Expr 2: `1`
+  - Line 24: `expr.is_Equality` is False -> 'N'
+  - Term 1: `1` -> factor `(1,)`
+    - factor `1`: Line 31 taken -> 'Y'
+
+Line 24: `['N', 'N']`
+Line 31: `['Y', 'N', 'Y', 'N', 'N', 'N', 'Y']`
+Line 34: `['Y', 'Y', 'Y', 'Y']`
+Line 37: `['N', 'N', 'N', 'N']`
+
+3. Second loop (lines 57-73):
+- Expr 1 has 4 distinct monomials `(0, 0, 2, 0)`, `(0, 0, 0, 2)`, `(2, 0, 0, 0)`, `(0, 2, 0, 0)`.
+  Line 68 is executed 4 times, all evaluated to False ('N').
+- Expr 2 has 1 monomial `(0, 0, 0, 0)`.
+  Line 68 is executed 1 time, evaluated to False ('N').
+Line 68: `['N', 'N', 'N', 'N', 'N']`
+[/THOUGHT]
+
+[ANSWER]
+1 from sympy.core import (S, Add, Mul, Pow, Eq, Expr,
+2     expand_mul, expand_multinomial)
+3 from sympy.core.exprtools import decompose_power, decompose_power_rat
+4 
+5 def _parallel_dict_from_expr_no_gens(exprs, opt):
+6     if opt.domain is not None: ## [BRANCH]taken=[N][/BRANCH]
+7         def _is_coeff(factor):
+8             return factor in opt.domain
+9     elif opt.extension is True: ## [BRANCH]taken=[N][/BRANCH]
+10         def _is_coeff(factor):
+11             return factor.is_algebraic
+12     elif opt.greedy is not False: ## [BRANCH]taken=[N][/BRANCH]
+13         def _is_coeff(factor):
+14             return factor is S.ImaginaryUnit
+15     else: ## [BRANCH]taken=[Y][/BRANCH]
+16         def _is_coeff(factor):
+17             return factor.is_number
+18 
+19     gens, reprs = set(), []
+20 
+21     for expr in exprs:
+22         terms = []
+23 
+24         if expr.is_Equality: ## [BRANCH]taken=[N, N][/BRANCH]
+25             expr = expr.lhs - expr.rhs
+26 
+27         for term in Add.make_args(expr):
+28             coeff, elements = [], {}
+29 
+30             for factor in Mul.make_args(term):
+31                 if not _not_a_coeff(factor) and (factor.is_Number or _is_coeff(factor)): ## [BRANCH]taken=[Y, N, Y, N, N, N, Y][/BRANCH]
+32                     coeff.append(factor)
+33                 else:
+34                     if opt.series is False: ## [BRANCH]taken=[Y, Y, Y, Y][/BRANCH]
+35                         base, exp = decompose_power(factor)
+36 
+37                         if exp < 0: ## [BRANCH]taken=[N, N, N, N][/BRANCH]
+38                             exp, base = -exp, Pow(base, -S.One)
+39                     else:
+40                         base, exp = decompose_power_rat(factor)
+41 
+42                     elements[base] = elements.setdefault(base, 0) + exp
+43                     gens.add(base)
+44 
+45             terms.append((coeff, elements))
+46 
+47         reprs.append(terms)
+48 
+49     gens = _sort_gens(gens, opt=opt)
+50     k, indices = len(gens), {}
+51 
+52     for i, g in enumerate(gens):
+53         indices[g] = i
+54 
+55     polys = []
+56 
+57     for terms in reprs:
+58         poly = {}
+59 
+60         for coeff, term in terms:
+61             monom = [0]*k
+62 
+63             for base, exp in term.items():
+64                 monom[indices[base]] = exp
+65 
+66             monom = tuple(monom)
+67 
+68             if monom in poly: ## [BRANCH]taken=[N, N, N, N, N][/BRANCH]
+69                 poly[monom] += Mul(*coeff)
+70             else:
+71                 poly[monom] = Mul(*coeff)
+72 
+73         polys.append(poly)
+74 
+75     return polys, tuple(gens)
+76 
+[/ANSWER]

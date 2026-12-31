@@ -1,0 +1,80 @@
+We are told that the output of `_expand_partial_derivative` yields an object with `_indices`, `_free`, and `_dum` all empty lists.
+
+From the code, `_expand_partial_derivative` calls:
+
+```python
+args, indices, free, dum = self._contract_indices_for_derivative(self.expr, self.variables)
+obj = self.func(*args)
+obj._indices = indices
+obj._free = free
+obj._dum = dum
+result = obj
+if not args[0].free_symbols:
+    return S.Zero
+```
+
+But wait: the output structure shows a `PartialDerivative` object (since it has `_indices`, `_free`, `_dum` attributes), not `S.Zero`. So `args[0].free_symbols` must be non-empty.
+
+Also `result = obj` if `obj.expr` is not `TensAdd` and not `TensMul` (or if those conditions weren't met in a way that returns `S.Zero`). But `indices`, `free`, `dum` being `[]` means `_contract_indices_for_derivative` returned empty lists for these.
+
+`_contract_indices_for_derivative` calls `TensMul._tensMul_contract_indices([expr] + variables_opposite_valence, replace_indices=True)`.
+
+If that returns `indices=[]`, `free=[]`, `dum=[]`, then there were no tensor indices at all — so `expr` and `variables` have no tensor indices (only scalars/Symbols).
+
+In `_indices_to_free_dum`, `indices=[]`, `free=[]`, `dummy_data=[]` happens when `args_indices` is list of empty lists/tuples. That means each argument (`expr` and the `variables`) has no indices. So `expr` is a scalar (Symbol) or a TensExpr without indices, and each variable is a Symbol.
+
+Only `Symbol` variables lead to `variables_opposite_valence.append(i)` directly without changing indices; if `i` is `Tensor` with no indices, `i.get_free_indices()` returns `[]`, then `i.xreplace({})` is itself. Either way, no indices added.
+
+For the output to be a `PartialDerivative` (not `S.Zero`), `args[0].free_symbols` must be non-empty. `args[0]` is `expr` (because first arg is original expr). So `expr` has free symbols (e.g., a Symbol like `x`).
+
+Also `obj.expr` is `self.expr`, i.e., `args[0]`, which is the original expr. For `result = obj` and not a recursion into TensAdd/TensMul handling, `obj.expr` must not be `TensAdd` and not `TensMul`. That would be the case if `expr` is a `Symbol` or a `Tensor` (not with indices?), etc.
+
+Given `args[0]` is a Symbol (so no TensAdd/TensMul branch), and has free_symbols, and indices are empty because no tensor indices in expr or variables.
+
+Thus possible input:
+
+- `self.expr` = Symbol("x")
+- `self.variables` = (Symbol("y"),) — maybe one variable, doesn't matter for indices as both are Symbols.
+- `_indices`, `_free`, `_dum` on input `self` might be anything, but structure shows placeholder XXX. We can put them as empty lists or null? In the output they became empty lists. They will be overwritten. Probably the input's own `_indices` etc. might not even exist until created in `__new__`, but our structure has them. Could be `None` or empty lists. Since it's a valid PartialDerivative input, it should already have those attributes set from a previous construction.
+
+Best guess: The input `self` is a `PartialDerivative` of `x` with respect to `y` (both Symbols, no indices). Its `_indices`, `_free`, `_dum` would be `[]`, `[]`, `[]` already (since during construction `_contract_indices_for_derivative` yields empty). So input matches output in these values.
+
+Let’s pick:
+
+- `self._indices` = []
+- `self._free` = []
+- `self._dum` = []
+
+No extra args/kwargs for `_expand_partial_derivative` (it's a method with no extra parameters besides self).
+
+Thus input:
+
+```json
+{
+    "self": {
+        "_indices": [],
+        "_free": [],
+        "_dum": []
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+
+But the structure has `args` and `kwargs` empty for the method call itself (no parameters). So we'll keep them empty.
+
+Final:
+
+[INPUT]
+```
+{
+    "self": {
+        "_indices": [],
+        "_free": [],
+        "_dum": []
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]

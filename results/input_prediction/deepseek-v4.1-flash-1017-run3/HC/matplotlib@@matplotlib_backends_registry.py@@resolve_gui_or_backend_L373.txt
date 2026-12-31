@@ -1,0 +1,136 @@
+We need to find input that results in output `None` from `resolve_gui_or_backend`.  
+
+Let’s trace:
+
+1. `resolve_gui_or_backend(gui_or_backend)`:
+   - First, if `gui_or_backend` doesn’t start with `"module://"`, it lowercases it.
+   - Then calls `backend_for_gui_framework(gui_or_backend)`.
+
+2. `backend_for_gui_framework(framework)`:
+   - Returns `self._GUI_FRAMEWORK_TO_BACKEND.get(framework.lower())`.
+
+We see `_GUI_FRAMEWORK_TO_BACKEND` is:
+```
+{'gtk3': 'gtk3agg', 'gtk4': 'gtk4agg', 'headless': 'agg', 'macosx': 'macosx', 'qt': 'qtagg', 'qt5': 'qt5agg', 'qt6': 'qtagg', 'tk': 'tkagg', 'wx': 'wxagg'}
+```
+
+If `framework.lower()` not in this dict, it returns `None`.
+
+Then `backend_for_gui_framework` returns `None`.
+
+3. Back in `resolve_gui_or_backend`:
+   - If `backend` is `None`, it proceeds to try `resolve_backend(gui_or_backend)` inside a try-except.
+   - If `resolve_backend` raises an exception, we go to except and raise RuntimeError.
+
+But the output is `null` (None).  
+That would mean `resolve_gui_or_backend` returned None — but it never does that directly (either returns tuple or raises RuntimeError).  
+Unless… the whole `resolve_gui_or_backend` is mocked or we’re just recording output from *calling* it? But in the given code, it never returns `None`.
+
+Wait — re-reading: The example output says:
+```
+{
+    "output": null
+}
+```
+
+That suggests we call `resolve_gui_or_backend` with something such that it returns None? But it can’t.
+
+Let me think — perhaps it *raised* an exception and the “output” in the test is None because the exception is caught elsewhere? No, the test says the output is `null`. Maybe the function was called but something caused a `None` return before returning tuple? Not possible.
+
+Maybe this output corresponds to calling `resolve_gui_or_backend` and it raised an exception, but the harness catches the exception and shows output as None. But the instructions say "given the following output" — maybe output means the *result* if no exception? But None is not a possible result here.
+
+Check again:  
+Possibility: `resolve_gui_or_backend("headless")`:
+- "headless" not module://, lowercased.
+- backend_for_gui_framework("headless") returns 'agg'.
+- Then return ("agg", None) because gui_or_backend == "headless" so None. But that's not `null` overall — it's a tuple.
+
+So output can't be null unless they only show `gui` or something? But structure says output: null.
+
+Maybe in this problem, the “output” given is from a *different* function? Actually they might call `resolve_gui_or_backend` and *its* output is the JSON’s "output" field. That field is null — maybe they mean the result is None.
+
+But in code, it's impossible.
+
+Let me check the `resolve_gui_or_backend` signature again:
+
+```python
+def resolve_gui_or_backend(self, gui_or_backend):
+    if not gui_or_backend.startswith('module://'):
+        gui_or_backend = gui_or_backend.lower()
+    backend = self.backend_for_gui_framework(gui_or_backend)
+    if backend is not None:
+        return (backend, gui_or_backend if gui_or_backend != 'headless' else None)
+    try:
+        return self.resolve_backend(gui_or_backend)
+    except Exception:
+        raise RuntimeError(f"'{gui_or_backend}' is not a recognised GUI loop or backend name")
+```
+
+If `backend_for_gui_framework` returns None and `resolve_backend` raises, we get RuntimeError.
+
+If `resolve_backend` succeeds, we get tuple.
+
+No None return.
+
+So maybe the output `null` means an exception happened? But instructions: “predict the input ... given the following output”. Output is `{"output": null}`. That is the *output variable*, maybe meaning that in the test they call `resolve_gui_or_backend` and the returned value is None. But that can’t happen.
+
+Possibly the output is from `resolve_backend`? No, the function in question is `resolve_gui_or_backend`.
+
+Given the mismatch, perhaps the intent: the output None means that `resolve_gui_or_backend` returned None because `gui_or_backend` is not a string? That would cause AttributeError on `.startswith`, caught? Not caught — so raises.
+
+Alternatively: maybe they called `resolve_gui_or_backend` with something that causes `backend_for_gui_framework` to return None, then `resolve_backend` is called and maybe returns `(None, None)`? That’s not None either.
+
+Given no way to return None, maybe the test is checking exception path? The “output” in test might mean “the gui_or_backend value itself” — that’s null? But input is null? Not possible since `.startswith` fails on None.
+
+Let’s test: if input is None: `.startswith` raises AttributeError immediately. No except around it, so function raises, doesn’t return None.
+
+So maybe the only way output is None is if `backend_for_gui_framework` returns None and `resolve_backend` somehow returns None? But `resolve_backend` always returns tuple or raises.
+
+I suspect maybe the problem is simplified: They treat “output” as None because the function raised an exception (caught by test harness). Then we need to guess input that causes exception in `resolve_gui_or_backend`.
+
+Candidates: gui_or_backend unrecognized → RuntimeError.
+
+For example: `gui_or_backend = "foo"`:
+- "foo" not in _GUI_FRAMEWORK_TO_BACKEND → backend None.
+- resolve_backend("foo"): "foo" not builtin, not module://, tries entry points, fails to find, raises RuntimeError.
+- caught, raises RuntimeError in resolve_gui_or_backend.
+
+That yields exception → test shows output None.
+
+Thus plausible input: gui_or_backend = "foo".
+
+Now match the structure: `_loaded_entry_points` is probably False (default), `_name_to_module` is `{"notebook": "nbagg"}`.
+
+So answer:
+
+- `_loaded_entry_points`: false
+- `"notebook"`: "nbagg"
+- `gui_or_backend`: "foo" (or any unrecognized string)
+- kwargs: {}
+
+I’ll pick "foo".
+
+[THOUGHT]
+The output is `null`, which can't be returned directly by `resolve_gui_or_backend` (it returns tuple or raises). Thus, `null` likely means the test harness caught an exception.  
+The function raises `RuntimeError` if both `backend_for_gui_framework` returns None and `resolve_backend` fails.  
+Pick an unrecognized name like "foo": `backend_for_gui_framework("foo")` → None; `resolve_backend("foo")` raises because "foo" is not builtin nor a valid entry point → `RuntimeError` in `resolve_gui_or_backend`.  
+Defaults: `_loaded_entry_points=False`, `_name_to_module={"notebook": "nbagg"}`.  
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "_loaded_entry_points": false,
+        "_backend_to_gui_framework": {},
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {
+        "gui_or_backend": "foo"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

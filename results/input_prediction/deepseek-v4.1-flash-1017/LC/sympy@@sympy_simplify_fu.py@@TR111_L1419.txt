@@ -1,0 +1,91 @@
+We need to determine what input expression passed to `TR111` would produce the output `cos(phi)**2`.
+
+### Step-by-Step reasoning
+
+1. **Understanding TR111 transformation:**
+   - It applies a function `f` bottom-up to the expression tree.
+   - `f` only triggers if:
+     - it's a `Pow`
+     - the base is positive OR the exponent is a negative integer.
+   - If the base is `tan(x)`, `sin(x)`, or `cos(x)`, it rewrites them as reciprocal functions with negated exponent:
+     - `tan(d)^e` → `cot(d)**(-e)`
+     - `sin(d)^e` → `csc(d)**(-e)`
+     - `cos(d)^e` → `sec(d)**(-e)`
+   - So, TR111 rewrites `1/(trig)^n` or `(negative trig power)` forms into reciprocal trig functions.
+
+2. **Given the output is `cos(phi)**2`:**
+   - The output is a `Pow` of `cos(phi)` with exponent `2`.
+   - TR111 could leave it unchanged if:
+     - base is `cos(phi)` not positive? `cos(phi)` isn't positive in general, but exponent `2` is positive integer, so condition `exp.is_integer and exp.is_negative` fails because exponent is not negative.
+     - Actually, base positivity not guaranteed, exponent 2 is positive, so it doesn't meet `(exp.is_integer and exp.is_negative)`. So TR111 wouldn't transform it if given directly.
+
+   So the given output might be the *result after* transformation. That means maybe the input was something like `sec(phi)**(-2)`? Let's check.
+
+3. **If input was `sec(phi)**(-2)`**:
+   - Is it `Pow`? Yes.
+   - Base is `sec(phi)`. Check condition: `base.is_positive`? sec(phi) isn't always positive, so no. `exp.is_integer and exp.is_negative`? Exponent = -2, integer and negative → true, so this qualifies.
+   - Inside `f`: none of the branches match `sec` (only tan, sin, cos).
+   - So `f` returns it unchanged. Output = `sec(phi)**(-2)`. This doesn’t match our target.
+
+4. **Maybe input was `1/cos(phi)**2`**?
+   - This is `cos(phi)**(-2)`.
+   - It's `Pow`: base = `cos(phi)`, exponent = -2.
+   - Condition: base positivity? cos(phi) isn't always positive. But `exp.is_integer and exp.is_negative` is true because -2 is integer and negative. So condition passes.
+   - In `f`: base is `cos` → matches `isinstance(rv.base, cos)`.
+     - Returns `sec(rv.base.args[0]) ** (-rv.exp)`.
+     - `rv.base.args[0]` = phi.
+     - `-rv.exp` = -(-2) = 2.
+     - Gives `sec(phi)**2`.
+   - That’s not our output either — it’s `sec(phi)**2`.
+
+So how can output be `cos(phi)**2`?
+
+5. Maybe input was `sec(phi)**(-2)` processed different way? No match in earlier.
+
+Wait, inverse mapping:
+- `cos(phi)**2` in output could come from `tan` or `sin` or `cos`?
+  - If output has base `cos`, maybe input base was something else transformed to `cos`? But only `sec`, `csc`, `cot` appear as outputs, not inputs? Actually, maybe input had `cot`, `csc`, `sec` as base? Let’s check: Our function only changes base tan → cot, sin → csc, cos → sec.
+  So if we want output base `cos`, base remains unchanged through function. That means input base might have been `cos` originally, and exponent stayed the same? But our function would only change if base is cos, exponent negative int, etc. Then output base becomes sec, not cos. So if output base is cos, input base must be cos and condition must have failed (meaning exponent positive or not negative integer).
+
+6. We have output `cos(phi)**2`. If input is exactly the same, TR111 doesn't change it. But maybe input was a larger expression, simplified by bottom_up? Let’s think: bottom_up first transforms args (if any), then applies F.
+   Could input have been e.g., `sqrt(cos(phi)**4)`? After bottom_up simplifies? No, TR111 doesn't do sqrt simplification, it only rewrites trig reciprocals.
+
+Possible that input was something like `(1/cos(phi)**(-2))`? This is `cos(phi)**2` after simplification? Let’s check:
+   - `1/cos(phi)**(-2)` = `cos(phi)**2` structurally? Sympy auto-simplifies `1/x**(-2)` to `x**2` on construction. So input `1/cos(phi)**(-2)` is automatically `cos(phi)**2` before TR111 sees it.
+
+Actually, maybe the input was `sec(phi)**(-2)`? Let’s test: Does TR111 change `sec(phi)**(-2)`? Base not tan/sin/cos, condition passes (exp negative int), but no matching branch, returns same. So output would be `sec(phi)**(-2)`, not `cos(phi)**2`. So doesn't match.
+
+Wait, perhaps input was `cos(phi)**(-2)`. Then output after TR111 is `sec(phi)**2`. Not matching.
+
+We want final output `cos(phi)**2`. That means TR111 either:
+- didn’t change it (input = output), or
+- changed something into it.
+
+If changed into it:
+From earlier, branches produce sec, csc, cot — not cos. So can’t gain cos from transformation except if input base wasn’t trig function? The only way: Input base was `cos(phi)` but exponent positive → no change. So must be input unchanged but perhaps in different but mathematically equal form that simplifies to `cos(phi)**2` before/after? But TR111’s F works on structure, not algebraic simplification.
+
+Therefore likely input = `cos(phi)**2` directly. TR111 does nothing (Pow but exponent=2 positive, base=cos(phi) not positive necessarily, but second condition requires exp negative integer — fails), so returns same.
+
+But check bottom_up traversal: If `cos(phi)**2` is the entire expression: args = (cos(phi), 2). bottom_up on cos(phi): args=(phi,), phi has no args? phi is Symbol, args=()? Actually Symbol.args = (), so atoms=False and no args → returns phi unchanged. Then cos(phi) rebuilt? cos(phi) atomic? Its args=(phi,), so bottom_up recursion happens: phi unchanged, rebuild cos(phi), apply F to cos(phi) — not Pow, so unchanged. Similarly 2 unchanged. Rebuild `cos(phi)**2` — but does args change? No, same. Then apply F to `cos(phi)**2`: Pow, base=cos(phi), exp=2. check positivity: cos(phi).is_positive? None (unknown). exp.is_integer=True, exp.is_negative=False → fails condition, so returned unchanged. Output matches.
+
+Thus input was `cos(phi)**2`.
+
+---
+
+[THOUGHT]
+The given output is `cos(phi)**2`. TR111 only rewrites Pow objects where base is tan, sin, or cos and exponent is negative integer (or base is positive), changing them into reciprocal trig functions with positive exponents.  
+To produce `cos(phi)**2` as output, the input must already match this form and not be transformed: exponent 2 is positive, so even though base is cos, the condition (exp.is_integer and exp.is_negative) is false, and base positivity is not guaranteed, so `f` leaves it unchanged. The bottom-up traversal also doesn't alter it.  
+Thus the input `rv` is simply `cos(phi)**2`.
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "rv": "cos(phi)**2"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

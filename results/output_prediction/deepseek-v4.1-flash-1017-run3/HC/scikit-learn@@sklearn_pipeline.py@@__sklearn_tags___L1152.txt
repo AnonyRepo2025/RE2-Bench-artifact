@@ -1,0 +1,110 @@
+Let’s go through this step by step.  
+
+We have a `Pipeline` with two steps:
+
+- Step 0: `"kernel_pca", "KernelPCA(...)"`
+- Step 1: `"Perceptron", "Perceptron(max_iter=5)"`
+
+---
+
+**Step 1 – `super().__sklearn_tags__()`**  
+From `_BaseComposition`, eventually calls `BaseEstimator.__sklearn_tags__`, which returns:
+
+```
+Tags(
+    estimator_type=None,
+    target_tags=TargetTags(required=False),
+    transformer_tags=None,
+    regressor_tags=None,
+    classifier_tags=None,
+)
+```
+
+So we start with that base object.
+
+---
+
+**Step 2 – first `try` block**  
+
+Check if first step is not `None` and not `"passthrough"`.  
+First step is a `KernelPCA` instance → yes.
+
+We then do:
+```
+tags.input_tags.pairwise = get_tags(self.steps[0][1]).input_tags.pairwise
+```
+
+We need `KernelPCA` tags. In `KernelPCA`, pairwise is `False` (it’s not a pairwise metric learner by default — actually, KernelPCA does not require pairwise input). Let’s assume `False`.  
+
+Then:
+```
+tags.input_tags.sparse = all(
+    get_tags(step).input_tags.sparse
+    for name, step in self.steps
+    if step is not None and step != "passthrough"
+)
+```
+
+For `KernelPCA`, sparse support is likely `False`.  
+For `Perceptron`, sparse support is `True` (Perceptron accepts sparse).  
+
+`all([False, True])` → `False`.  
+
+So now:
+```
+tags.input_tags.sparse = False
+tags.input_tags.pairwise = False
+```
+
+---
+
+**Step 3 – second `try` block**  
+
+Last step = Perceptron (not None, not passthrough).  
+We get Perceptron’s tags.  
+
+Perceptron is a classifier:  
+- `estimator_type = "classifier"`  
+- `target_tags.multi_output = False` (Perceptron doesn’t support multi-output)  
+- `classifier_tags` probably not None (maybe a `ClassifierTags` instance)  
+- `regressor_tags = None`  
+- `transformer_tags = None`  
+
+So we copy these into our `tags` object.
+
+---
+
+**Step 4 – final tags**  
+
+- estimator_type: `"classifier"` (from Perceptron)  
+- target_tags.multi_output: `False` (from Perceptron)  
+- classifier_tags: copy of Perceptron’s classifier tags  
+- regressor_tags: None  
+- transformer_tags: None  
+- input_tags.pairwise: False (from KernelPCA)  
+- input_tags.sparse: False (because Perceptron is sparse but KernelPCA is not)  
+
+---
+
+The output of `__sklearn_tags__` will be a `Tags` object with those properties. Following the given structure:
+
+[OUTPUT]
+```
+{
+    "output": {
+        "estimator_type": "classifier",
+        "target_tags": {
+            "required": false,
+            "multi_output": false
+        },
+        "classifier_tags": "<ClassifierTags object copied from Perceptron>",
+        "regressor_tags": null,
+        "transformer_tags": null,
+        "input_tags": {
+            "pairwise": false,
+            "sparse": false
+        }
+    }
+}
+```
+[/OUTPUT]

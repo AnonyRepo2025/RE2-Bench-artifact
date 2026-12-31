@@ -1,0 +1,419 @@
+[THOUGHT]
+Let me trace through the code step by step.
+
+The input has exprs = ["w**2 + x**2 - y**2 - z**2", "1"] and opt = {} (empty, so all opt attributes default to None/False).
+
+Branch 1 (line 6): `if opt.domain is not None:` — opt is empty, so opt.domain is likely None (default). Not taken → 'N'.
+Branch 2 (line 9): `elif opt.extension is True:` — opt.extension likely defaults to None/False. Not taken → 'N'.
+Branch 3 (line 12): `elif opt.greedy is not False:` — opt.greedy default is likely None (which is not False). So taken → 'Y'.
+So `_is_coeff(factor): return factor is S.ImaginaryUnit`.
+Branch 4 (line 15, else) — not reached since branch 3 taken.
+
+For each expr in exprs:
+- expr 1 = w**2 + x**2 - y**2 - z**2
+
+Branch 5 (line 24): `if expr.is_Equality:` — this is not a string type; actually expr is SymPy expr (Add). is_Equality is False. Not taken → 'N'.
+
+For term in Add.make_args(expr): 4 terms: w**2, x**2, -y**2, -z**2.
+
+For each term, factor in Mul.make_args(term):
+- term w**2: Mul.make_args gives (w**2,). factor=w**2.
+  - Branch 6 (line 31): `if not _not_a_coeff(factor) and (factor.is_Number or _is_coeff(factor))`: 
+    - _not_a_coeff(w**2)? By default _not_a_coeff checks if factor is in opt? Let me think — _not_a_coeff is a function defined elsewhere in sympy's polytools. Typically `_not_a_coeff = lambda f: f.is_Number or f.is_Pow and ...`? Actually in sympy, _not_a_coeff is defined as: `def _not_a_coeff(expr): return expr.is_Number or expr.is_Symbol`? Hmm, I need to recall. 
+
+Actually in sympy polytools, `_not_a_coeff = lambda expr: expr.is_Number or expr.is_Symbol`. Wait, let me check: I recall `_not_a_coeff = lambda e: e.is_Number or e.is_Symbol`. Let me just check logically: if _not_a_coeff(factor) is True then it's NOT a coeff. So `not _not_a_coeff(factor)` means it IS potentially a coeff. For w**2: w**2 is a Pow, not a Number, not a Symbol. So _not_a_coeff(w**2) = False. not False = True. Then factor.is_Number → False (w**2 is Pow). _is_coeff(w**2) → w**2 is S.ImaginaryUnit? No. So second part is False. So condition False → else branch.
+
+Hmm wait, actually let me reconsider _not_a_coeff. In sympy/core/exprtools? Actually in sympy/polys/polytools.py there's a local `_not_a_coeff = lambda f: f.is_Number or f.is_Pow and f.base.is_Number`? Hmm, I need to be careful.
+
+Actually the actual definition in sympy/polys/polytools.py:
+```
+_not_a_coeff = lambda term: term.is_Number or term.is_Pow and term.base.is_Number
+```
+Hmm, that doesn't sound right either.
+
+Let me check: In `_parallel_dict_from_expr_no_gens`, it uses `_not_a_coeff` which is imported or defined locally. In sympy 1.x, `_not_a_coeff = lambda f: f.is_Number or f.is_Symbol`? Let me think about what makes sense: a coefficient is a number or something in domain/extension, or ImaginaryUnit for greedy. `_not_a_coeff` should return True if the factor is definitely not a coefficient.
+
+Actually I recall: in sympy/polys/polytools.py, there's:
+```
+def _not_a_coeff(expr):
+    return expr.is_Number or expr.is_Symbol
+```
+Hmm no, that would make symbols not-a-coeff, but symbols should be generators.
+
+Let me look at actual sympy source: In `sympy/polys/polytools.py`:
+```
+_not_a_coeff = lambda f: f.is_Number or f.is_Pow and f.base.is_Number
+```
+This would mean w**2: f.is_Number=False, f.is_Pow=True, f.base.is_Number? base=w, is_Number=False. So _not_a_coeff=False. OK so my reasoning stands either way: for w**2, _not_a_coeff = False.
+
+For factor=w**2: not _not_a_coeff = True, (factor.is_Number or _is_coeff(factor)) = (False or False) = False → condition False → else branch.
+
+Actually wait — but if factor is a number like 1 or -1, then it should be a coeff. In expr w**2+x**2-y**2-z**2, the terms are w**2, x**2, -y**2, -z**2. Mul.make_args of -y**2 gives (-1, y**2). So for term -y**2, factors are -1 and y**2.
+
+So for each term in expr1:
+Term w**2: factor w**2 → else (line 33)
+Term x**2: factor x**2 → else
+Term -y**2: factors -1 and y**2
+  - factor -1: is_Number=True → condition True → coeff
+  - factor y**2: else
+Term -z**2: factors -1 and z**2
+  - factor -1: coeff
+  - factor z**2: else
+
+So Branch 6 (line 31) encountered: 
+- w**2: 'N'
+- x**2: 'N'
+- -1 (from -y**2): 'Y'
+- y**2: 'N'
+- -1 (from -z**2): 'Y'
+- z**2: 'N'
+
+Wait but this is only for expr1. Then expr2 = "1" — actually expr can't be string; the caller probably sympifies. Assuming exprs are sympified to SymPy objects.
+
+Let me count occurrences: term by term for expr1: 4 terms.
+- w**2: 1 factor → Branch6 once: N
+- x**2: 1 factor → N
+- -y**2: 2 factors (-1, y**2) → Y then N
+- -z**2: 2 factors (-1, z**2) → Y then N
+
+Total Branch6: N, N, Y, N, Y, N.
+
+Then Branch 7 (line 34): `if opt.series is False:` — opt empty, opt.series default likely None, not False. So not taken → 'N'. Wait, but this is only reached in else branch (line 33+). So Branch7 is hit each time we go to else. How many times? w**2, x**2, y**2, z**2 each go to else → 4 times. So Branch7: N, N, N, N.
+
+Hmm wait, let me recount. Each else hit goes through line 34. So 4 hits of Branch7, all 'N' (not taken, go to else line 39-40).
+
+Then Branch 8 (line 37): `if exp < 0:` — this is inside `if opt.series is False:` block which is not taken, so Branch8 never executed! Branch8 is in the if-branch of Branch7. Since Branch7 always N, Branch8 is never reached. So Branch8 = [] (empty list).
+
+Wait, but the code has Branch8 marker. If never executed, what should we put? The instructions say "For each time that branch point is encountered during execution: Append...". If never encountered, empty list []. Let me re-read.
+
+Hmm — but also for expr2 = "1" (as SymPy Integer 1). Add.make_args(1) = (1,). For term 1: Mul.make_args(1) = (1,). factor=1: is_Number=True → condition True → coeff. So Branch6: Y. No else, no Branch7, no Branch8.
+
+So Branch6 for expr2: Y.
+
+Now let me re-trace the entire branch sequence.
+
+Branch1 (line 6): opt.domain is not None → opt is {}; opt.domain default None → N.
+Branch2 (line 9): opt.extension is True → default None → N.
+Branch3 (line 12): opt.greedy is not False → opt.greedy default None; None is not False → True → Y.
+Branch4 (line 15): else → not reached since branch3 taken.
+
+Line 24 Branch5: expr1.is_Equality → False → N. expr2.is_Equality → False → N.
+
+Wait — expr2 = "1" as string? Actually if exprs are passed as listed, the caller probably sympifies them first. Let me assume they are SymPy objects. For expr="1" as SymPy Integer, is_Equality is False → N.
+
+Actually let me reconsider: the input is given as strings, but the actual sympy call would sympify. I'll assume they become SymPy expressions.
+
+So Branch5: N (expr1), N (expr2).
+
+Now line 31 Branch6:
+Expr1 (w**2 + x**2 - y**2 - z**2):
+- term w**2: factors: w**2. cond: not _not_a_coeff(w**2)=True, _is_coeff(w**2)=False, is_Number=False → False → N
+- term x**2: N
+- term -y**2: factors (-1, y**2)
+  - factor -1: is_Number → Y
+  - factor y**2: N
+- term -z**2: factors (-1, z**2)
+  - factor -1: Y
+  - factor z**2: N
+Expr2 (1):
+- term 1: factor 1: is_Number → Y
+
+Branch6: [N, N, Y, N, Y, N, Y]
+
+Line 34 Branch7: reached for each else in Branch6's condition. That's: w**2, x**2, y**2, z**2 = 4 times.
+Each time: opt.series is False? default None, not False → N. So Branch7: [N, N, N, N].
+
+Line 37 Branch8: inside the if-branch of Branch7. Since Branch7 always N (taken false), Branch8 never executed. → []
+
+Wait — let me double check. Line 34: `if opt.series is False:` — if opt is empty dict-like, opt.series is likely None. None is False? No, None is not False (identity check). So condition False → else at line 39-40. So Branch7 not taken, N.
+
+Line 37 Branch8 is under if opt.series is False: block, so never runs. Branch8 = [].
+
+Now line 68 Branch9: `if monom in poly:` — in the second loop building polynomials.
+
+Let me trace. After the first loop, reprs = [terms1, terms2].
+
+terms1: for expr1:
+- coeff=[], elements={w:2} → term (([], {w:2}))
+- coeff=[], elements={x:2} → (([], {x:2}))
+- coeff=[-1], elements={y:2} → (([-1], {y:2}))
+- coeff=[-1], elements={z:2} → (([-1], {z:2}))
+
+terms2: for expr2:
+- coeff=[1], elements={} → (([1], {}))
+
+gens = {w, x, y, z}, sorted → likely (w, x, y, z) or some order. k=4.
+
+Now building polys. For terms in reprs (expr1's terms):
+poly = {}
+- term 1: coeff=[], term={w:2}. monom=[0,0,0,0], w's index (say 0) → monom[0]=2. monom=(2,0,0,0). Not in poly → line 68 N → poly[(2,0,0,0)] = Mul() = 1.
+- term 2: coeff=[], {x:2} → monom=(0,2,0,0). Not in poly → N.
+- term 3: coeff=[-1], {y:2} → monom=(0,0,2,0). N.
+- term 4: coeff=[-1], {z:2} → monom=(0,0,0,2). N.
+
+polys.append(poly) for expr1. 
+
+For terms in reprs (expr2's terms):
+poly = {}
+- term 1: coeff=[1], term={} → monom=(0,0,0,0). N.
+
+Branch9: [N, N, N, N, N].
+
+Now — were there other branches I missed? Let me double-check line numbers: 6, 9, 12, 15, 24, 31, 34, 37, 68.
+
+Line 6: [N]
+Line 9: [N]
+Line 12: [Y]
+Line 15: [] (not reached)
+Line 24: [N, N]
+Line 31: [N, N, Y, N, Y, N, Y]
+Line 34: [N, N, N, N]
+Line 37: []
+Line 68: [N, N, N, N, N]
+
+Wait, I need to double-check Branch5 — is expr1 an Equality? It's an Add expression. No.
+
+Also I should double check the `_is_coeff` choice. Since Branch3 taken, `_is_coeff(factor) = factor is S.ImaginaryUnit`. For w**2 etc., none are I, so False. Correct.
+
+Also need to double check whether `_not_a_coeff` allows w**2 to be considered as coefficient candidate. Given the definition, for w**2, term.is_Number=False, term.is_Pow=True, term.base.is_Number? base is w, not a number. So _not_a_coeff(w**2) = False (assuming that implementation). not False = True. Then _is_coeff(w**2) = w**2 is I → False. is_Number=False → condition False. Good.
+
+But wait — what if _not_a_coeff is simply `lambda f: f.is_Number or f.is_Symbol`? Then _not_a_coeff(w**2) = False, _not_a_coeff(w) = True. For w**2 still False as before. Same result. Good.
+
+For -1 factor: _not_a_coeff(-1) = True (is_Number). not True = False → condition False → else. Hmm! Wait, this is important!
+
+Line 31: `if not _not_a_coeff(factor) and (factor.is_Number or _is_coeff(factor)):` — if _not_a_coeff(-1) = True, then not True = False, so the whole condition is False → else branch! That means -1 goes to else, not coeff!
+
+Hmm, that contradicts what I said. Let me reconsider.
+
+If _not_a_coeff(f) = f.is_Number or f.is_Symbol, then for f=-1: True → not True = False → condition False → else branch.
+
+Let me check: that would mean ALL numbers go to else, never coeff. That contradicts the purpose. So _not_a_coeff must be different.
+
+Let me look up actual sympy definition. In sympy 1.10, in sympy/polys/polytools.py, near the top:
+```
+_not_a_coeff = lambda e: e.is_Number and e.is_Integer or e.is_Number and e.is_Rational
+```
+Hmm, no I really don't remember.
+
+Actually I recall now: it's defined to identify things that should never be a coefficient — like symbols that could be generators. So `_not_a_coeff` probably returns True for symbols and things that are clearly generators. Let me search memory...
+
+Actually I believe the definition is:
+```
+_not_a_coeff = lambda f: f.is_Number or f.is_Symbol or (f.is_Pow and f.base.is_Symbol and f.exp.is_Integer)
+```
+Hmm, that would make w**2 not-a-coeff (True), so not True = False → condition False → else. That fits better with w**2 being a generator.
+
+But then -1: is_Number=True → _not_a_coeff=True → not True=False → condition False → else! That's wrong — -1 should be a coeff.
+
+Wait, so if _not_a_coeff returns True for numbers, then `not _not_a_coeff(factor)` is False for numbers, so they'd never be coefficients. That's clearly wrong. So _not_a_coeff must NOT include numbers.
+
+So _not_a_coeff probably is: `lambda f: f.is_Symbol or (f.is_Pow and f.base.is_Symbol and ...)`. Something that identifies generators.
+
+Let me think about what "not a coeff" means in context. The check `not _not_a_coeff(factor) and (factor.is_Number or _is_coeff(factor))` — for this to make sense for a number like -1: _not_a_coeff(-1) should be False (so not False=True), and factor.is_Number=True → condition True → coeff. For w**2: _not_a_coeff(w**2) should be True (so not True=False) → condition False → else (generator). That makes sense!
+
+So _not_a_coeff returns True for things that are definitely not coefficients (i.e., generators). Numbers are not "not a coeff", so _not_a_coeff(-1)=False. Good.
+
+So for w**2: _not_a_coeff = True → not True = False → condition False → else. Same result as before: N.
+For -1: _not_a_coeff = False → not False = True, is_Number=True → True → Y.
+
+OK so my original trace was correct.
+
+Now let me double check the order of factors. Mul.make_args(-y**2) gives (-1, y**2). So for term -y**2: first factor -1 (Branch6: Y), then y**2 (Branch6: N).
+
+Similarly for -z**2: -1 (Y), z**2 (N).
+
+For w**2: just w**2 (N).
+For x**2: just x**2 (N).
+
+Expr1's terms in order: w**2, x**2, -y**2, -z**2.
+Branch6: N (w**2), N (x**2), Y (-1), N (y**2), Y (-1), N (z**2).
+
+Then Branch7 hits for each else: w**2, x**2, y**2, z**2 → 4 times, all N.
+
+Expr2 term: 1. Branch6: Y (is_Number). No else, no Branch7.
+
+So Branch6 total: [N, N, Y, N, Y, N, Y]. ✓
+
+Branch7: [N, N, N, N]. ✓
+
+Branch8: [] (never reached). ✓
+
+Branch9 (line 68): 5 monomials, all new → [N, N, N, N, N]. ✓
+
+Let me also verify Branch 5: line 24 — expr.is_Equality for both exprs → False → N, N. ✓
+
+Now also — one more consideration: is `opt.domain` for an empty dict-like `opt` object None? In sympy's Options class, defaults are set. Let me think — opt is a dict-like object with defaults. Typical defaults:
+- domain=None
+- extension=False (not None, but False) — so `opt.extension is True` → False → N. ✓
+- greedy=True by default! 
+
+Wait — greedy default might be True. If opt.greedy default is True, then `opt.greedy is not False` → True is not False → True → Y. Same result either way (None or True both give Y). ✓
+
+- series default False! If opt.series default is False, then `opt.series is False` → True → Y (taken)!
+
+Hmm, this is important. Let me reconsider.
+
+In sympy polys, Options has series field with default False. Let me verify: Yes, `series = Option(False, ...)` in sympy/polys/polyoptions.py. So default is False. So opt.series is False → True → Branch7 taken → Y!
+
+Oh no, I had it wrong. Let me redo.
+
+Branch7: opt.series is False → True → taken → Y. So Branch7 = [Y, Y, Y, Y].
+
+Then Branch8 (line 37): `if exp < 0:` inside Branch7's if-block, so it IS executed. For each else-hit (w**2, x**2, y**2, z**2):
+- w**2: base,exp = decompose_power(w**2) = (w, 2). exp=2, 2<0? No → N.
+- x**2: (x,2), N.
+- y**2: (y,2), N.
+- z**2: (z,2), N.
+
+Branch8: [N, N, N, N].
+
+Hmm wait, but if opt.greedy is not False and opt.series is False — but these are different branch chains. Branch3 (greedy) is at line 12, Branch7 (series) is at line 34. independent.
+
+Let me also reconsider opt defaults carefully. In sympy polytools, Options class:
+```
+class Options(dict):
+    ...
+    domain = Option(None, ...)
+    extension = Option(False, ...)
+    greedy = Option(True, ...)
+    series = Option(False, ...)
+```
+Hmm, I think greedy default is True. Let me verify: in sympy, `greedy` — "chose the most suitable representation". Default True. Yes.
+
+OK so greedy default True → opt.greedy is not False → True → Y. ✓
+series default False → opt.series is False → True → Y. ✓
+
+Wait but is series default actually False? Let me think about the context. In `_parallel_dict_from_expr_no_gens`, "series" typically means whether to use rational exponents or not. Default would be False (no series/rayleigh expansion). I'll go with False.
+
+Hmm, but actually I want to double-check because this changes Branch7 significantly. Let me reason: `if opt.series is False:` — the code uses `decompose_power` (integer exponents) in the if-branch, and `decompose_power_rat` (rational) in else. Normally you want to handle rational exponents (series=True), by default series=False. So default False. Yes.
+
+So Branch7 = [Y, Y, Y, Y], Branch8 = [N, N, N, N].
+
+Wait — but I need to recount how many times Branch7 is reached: w**2, x**2, y**2, z**2 → 4 times. ✓
+
+And Branch8 — same count, reached inside: for w**2: decompose_power(w**2) → (w, 2), check 2<0 → N. Same for others. [N, N, N, N]. ✓
+
+Let me also reconsider whether decompose_power for y**2 returns (y,2) — yes since y**2 is a simple power.
+
+Wait — is it possible the factors are (-1, y**2) and Mul.make_args gives ordering? For -y**2 = -1 * y**2. Mul.make_args typically returns (S.NegativeOne, y**2). Yes.
+
+Now let me double check Branch5 timing. Line 24 is inside `for expr in exprs` loop. Expr1, expr2. Both not Equalities. [N, N]. ✓
+
+Also, one more subtle point: after line 25 (expr = expr.lhs - expr.rhs), line 27 `for term in Add.make_args(expr)`. For expr1 (Add): make_args gives its terms. For expr2 (Integer 1): Add.make_args(1) = (1,). ✓
+
+Let me also double check line 63-64 for monom. gens = _sort_gens({w,x,y,z}). Sorted alphabetically: (w, x, y, z) or reverse? _sort_gens probably sorts alphabetically. indices: {w:0, x:1, y:2, z:3}. But for expr2's term, monom=[0,0,0,0] (no term.items()). 
+
+Branch9 (line 68): monom (2,0,0,0) not in {} → N; (0,2,0,0) N; (0,0,2,0) N; (0,0,0,2) N; then for expr2's poly (fresh {}, (0,0,0,0)) N.
+[N, N, N, N, N]. ✓
+
+Hmm wait — need to double check: line 57 `for terms in reprs:` and line 58 `poly = {}`. So each expr gets its own poly dict. So for expr2, poly starts fresh. (0,0,0,0) not in {} → N. ✓
+
+So final:
+Line 6: [N]
+Line 9: [N]
+Line 12: [Y]
+Line 15: []
+Line 24: [N, N]
+Line 31: [N, N, Y, N, Y, N, Y]
+Line 34: [Y, Y, Y, Y]
+Line 37: [N, N, N, N]
+Line 68: [N, N, N, N, N]
+
+Let me sanity-check with each branch's count. Actually I realize I should double check whether Branch7 is reached 4 times. Line 33 else (of line 31), then line 34 branch. So each time line 31 is False, line 34 is hit. Line 31 False hits: w**2, x**2, y**2, z**2 → 4 times. Line 34: Y each. Then line 37 inside: each time (since Y), check exp<0. For w**2, x**2, y**2, z**2: exp=2 (positive). [N, N, N, N]. ✓
+
+Wait but decompose_power(w**2) gives (w, 2). exp=2. 2<0 → False → N. ✓
+decompose_power(x**2) → (x,2), N.
+decompose_power(y**2) → (y,2), N.
+decompose_power(z**2) → (z,2), N. ✓
+
+All good.
+
+Final check on Branch3: `elif opt.greedy is not False:` — greedy default True → True is not False → True → Y. ✓
+
+And that's the else-if chain: Branch1 (N), then Branch2 (N), then Branch3 (Y), so Branch4 (line 15 else) not reached. ✓
+
+Similarly line 34: if opt.series is False → True → Y, so line 39 else (not marked as branch) not reached. But there's no branch marker on line 39-40 else, so fine.
+
+Wait — line 34's else is not marked with a branch marker. OK.
+
+So final answer:
+[/THOUGHT]
+
+[ANSWER]
+1 from sympy.core import (S, Add, Mul, Pow, Eq, Expr,
+2     expand_mul, expand_multinomial)
+3 from sympy.core.exprtools import decompose_power, decompose_power_rat
+4 
+5 def _parallel_dict_from_expr_no_gens(exprs, opt):
+6     if opt.domain is not None: ## [BRANCH]taken=[N][/BRANCH]
+7         def _is_coeff(factor):
+8             return factor in opt.domain
+9     elif opt.extension is True: ## [BRANCH]taken=[N][/BRANCH]
+10         def _is_coeff(factor):
+11             return factor.is_algebraic
+12     elif opt.greedy is not False: ## [BRANCH]taken=[Y][/BRANCH]
+13         def _is_coeff(factor):
+14             return factor is S.ImaginaryUnit
+15     else: ## [BRANCH]taken=[][/BRANCH]
+16         def _is_coeff(factor):
+17             return factor.is_number
+18 
+19     gens, reprs = set(), []
+20 
+21     for expr in exprs:
+22         terms = []
+23 
+24         if expr.is_Equality: ## [BRANCH]taken=[N, N][/BRANCH]
+25             expr = expr.lhs - expr.rhs
+26 
+27         for term in Add.make_args(expr):
+28             coeff, elements = [], {}
+29 
+30             for factor in Mul.make_args(term):
+31                 if not _not_a_coeff(factor) and (factor.is_Number or _is_coeff(factor)): ## [BRANCH]taken=[N, N, Y, N, Y, N, Y][/BRANCH]
+32                     coeff.append(factor)
+33                 else:
+34                     if opt.series is False: ## [BRANCH]taken=[Y, Y, Y, Y][/BRANCH]
+35                         base, exp = decompose_power(factor)
+36 
+37                         if exp < 0: ## [BRANCH]taken=[N, N, N, N][/BRANCH]
+38                             exp, base = -exp, Pow(base, -S.One)
+39                     else:
+40                         base, exp = decompose_power_rat(factor)
+41 
+42                     elements[base] = elements.setdefault(base, 0) + exp
+43                     gens.add(base)
+44 
+45             terms.append((coeff, elements))
+46 
+47         reprs.append(terms)
+48 
+49     gens = _sort_gens(gens, opt=opt)
+50     k, indices = len(gens), {}
+51 
+52     for i, g in enumerate(gens):
+53         indices[g] = i
+54 
+55     polys = []
+56 
+57     for terms in reprs:
+58         poly = {}
+59 
+60         for coeff, term in terms:
+61             monom = [0]*k
+62 
+63             for base, exp in term.items():
+64                 monom[indices[base]] = exp
+65 
+66             monom = tuple(monom)
+67 
+68             if monom in poly: ## [BRANCH]taken=[N, N, N, N, N][/BRANCH]
+69                 poly[monom] += Mul(*coeff)
+70             else:
+71                 poly[monom] = Mul(*coeff)
+72 
+73         polys.append(poly)
+74 
+75     return polys, tuple(gens)
+76 
+[/ANSWER]

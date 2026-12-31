@@ -1,0 +1,89 @@
+[THOUGHT]
+The input is `self = 2*pi`, which sympy stores as `Mul(2, pi)`, so `self.args` is `(2, pi)`.
+
+- Loop at line 31: `for a in self.args`. The loop runs twice.
+  - Iteration 1: `a = 2`
+  - Iteration 2: `a = pi`
+- `self.args` is the same tuple `(2, pi)` on both iterations, so it is repeated twice.
+
+The loop body does not reassign `self`, so `self.args` stays constant.
+[/THOUGHT]
+
+[ANSWER]
+1 from typing import TYPE_CHECKING, ClassVar, overload, Literal
+2 from .singleton import S
+3 from .operations import AssocOp, AssocOpDispatcher
+4 from .logic import fuzzy_not, _fuzzy_group
+5 from .expr import Expr
+6 from .kind import KindDispatcher
+7 from sympy.functions.elementary.complexes import Abs, im, re
+8 from .function import expand_mul
+
+9 class Mul(Expr, AssocOp):
+10     __slots__ = ()
+11     is_Mul = True
+12     _args_type = Expr
+13     _kind_dispatcher = KindDispatcher('Mul_kind_dispatcher', commutative=True)
+14     identity: ClassVar[Expr]
+15     if TYPE_CHECKING:
+16 
+17         def __new__(cls, *args: Expr | complex, evaluate: bool=True) -> Expr:
+18             ...
+19 
+20         @property
+21         def args(self) -> tuple[Expr, ...]:
+22             ...
+23 
+24     def as_real_imag(self, deep=True, **hints):
+25         from sympy.functions.elementary.complexes import Abs, im, re
+26         other = []
+27         coeffr = []
+28         coeffi = []
+29         addterms = S.One
+30         for a in self.args:## [STATE]a=[2, pi][/STATE] [STATE]self.args=[(2, pi), (2, pi)][/STATE]
+31             r, i = a.as_real_imag()
+32             if i.is_zero:
+33                 coeffr.append(r)
+34             elif r.is_zero:
+35                 coeffi.append(i * S.ImaginaryUnit)
+36             elif a.is_commutative:
+37                 aconj = a.conjugate() if other else None
+38                 for i, x in enumerate(other):
+39                     if x == aconj:
+40                         coeffr.append(Abs(x) ** 2)
+41                         del other[i]
+42                         break
+43                 else:
+44                     if a.is_Add:
+45                         addterms *= a
+46                     else:
+47                         other.append(a)
+48             else:
+49                 other.append(a)
+50         m = self.func(*other)
+51         if hints.get('ignore') == m:
+52             return
+53         if len(coeffi) % 2:
+54             imco = im(coeffi.pop(0))
+55         else:
+56             imco = S.Zero
+57         reco = self.func(*coeffr + coeffi)
+58         r, i = (reco * re(m), reco * im(m))
+59         if addterms == 1:
+60             if m == 1:
+61                 if imco.is_zero:
+62                     return (reco, S.Zero)
+63                 else:
+64                     return (S.Zero, reco * imco)
+65             if imco is S.Zero:
+66                 return (r, i)
+67             return (-imco * i, imco * r)
+68         from .function import expand_mul
+69         addre, addim = expand_mul(addterms, deep=False).as_real_imag()
+70         if imco is S.Zero:
+71             return (r * addre - i * addim, i * addre + r * addim)
+72         else:
+73             r, i = (-imco * i, imco * r)
+74             return (r * addre - i * addim, r * addim + i * addre)
+75     _eval_is_commutative = lambda self: _fuzzy_group((a.is_commutative for a in self.args))
+[/ANSWER]

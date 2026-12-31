@@ -1,0 +1,185 @@
+We are given the output:
+
+```
+[
+    [
+        [363.0020718742162, 304.4117647058823],
+        [358.0020718742162, 304.4117647058823],
+        [358.0020718742162, 354.4117647058823],
+        [363.0020718742162, 354.4117647058823]
+    ],
+    [1, 2, 2, 2]
+]
+```
+
+This is from `_get_bracket`:
+
+```python
+def _get_bracket(self, x0, y0, x1, y1, width, length, angle):
+    cos_t, sin_t = get_cos_sin(x1, y1, x0, y0)
+    x1, y1, x2, y2 = get_normal_points(x0, y0, cos_t, sin_t, width)
+    dx, dy = (length * cos_t, length * sin_t)
+    vertices_arrow = [
+        (x1 + dx, y1 + dy),
+        (x1, y1),
+        (x2, y2),
+        (x2 + dx, y2 + dy)
+    ]
+    codes_arrow = [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO]
+    if angle:
+        trans = transforms.Affine2D().rotate_deg_around(x0, y0, angle)
+        vertices_arrow = trans.transform(vertices_arrow)
+    return (vertices_arrow, codes_arrow)
+```
+
+Let's analyze geometry from the result:
+
+The four vertices V0, V1, V2, V3:
+
+V0: (363.002, 304.412)  
+V1: (358.002, 304.412)  
+V2: (358.002, 354.412)  
+V3: (363.002, 354.412)
+
+Noting:
+
+V1 → V2 is vertical (same x).  
+V0 is V1 shifted by (+5, 0).  
+V3 is V2 shifted by (+5, 0).
+
+So shift from V1 to V0 = (dx, dy) = (5, 0).  
+shift from V2 to V3 = (5, 0).  
+So `dx=5, dy=0`.
+
+Thus direction vector (cos_t, sin_t) * length = (5, 0)  
+So cos_t = 1, sin_t = 0 (since length > 0 presumably, but check length*cos=5, and cos_t from get_cos_sin is unit vector, so length=5 if cos_t=1).  
+
+Actually `dx=length*cos_t=5`, `dy=length*sin_t=0`. If cos_t=1, length=5. If cos_t computed from (x1,y1)->(x0,y0)? Wait careful: get_cos_sin(x1, y1, x0, y0) means starting point is (x1,y1) and ending point (x0,y0)? Check signature: get_cos_sin(x0, y0, x1, y1) in general, but here they call get_cos_sin(x1, y1, x0, y0) meaning swapped from function definition—so in function call, first two args = x1,y1, next two = x0,y0.
+
+In get_cos_sin:
+
+```
+dx, dy = x1 - x0, y1 - y0
+```
+
+But that's with the parameter names inside function matching argument positions. When called as get_cos_sin(x1, y1, x0, y0), then:  
+Inside function: x0=given x1, y0=given y1, x1=given x0, y1=given y0.  
+So dx = (given x0 - given x1), dy = (given y0 - given y1).
+
+We observed direction: dx=5, dy=0 implies given x0 - given x1 = 5*(something)? Wait, in our bracket code, cos_t,sin_t is from points (x1,y1) to (x0,y0) in original coords? That corresponds to vector from (x1,y1) to (x0,y0). Since vertex V1 is at (x1,y1) after get_normal_points, etc.
+
+Let’s step:
+
+From get_normal_points(x0,y0, cos_t, sin_t, width):
+
+returns P1=(x1,y1) and P2=(x2,y2) where x1,y1 = cx + width*(sin_t, -cos_t)?? Wait check:
+
+```
+cos_t1, sin_t1 = sin_t, -cos_t
+cos_t2, sin_t2 = -sin_t, cos_t
+x1, y1 = length * cos_t1 + cx, length * sin_t1 + cy
+x2, y2 = length * cos_t2 + cx, length * sin_t2 + cy
+```
+
+So x1,y1 = (cx + width*sin_t, cy - width*cos_t).  
+x2,y2 = (cx - width*sin_t, cy + width*cos_t).
+
+From our result: V1 and V2 are the "normal points" (x1,y1) and (x2,y2) before dx,dy? Actually:
+
+vertices_arrow = [(x1+dx, y1+dy), (x1,y1), (x2,y2), (x2+dx,y2+dy)].
+
+Our V0=V1+(5,0), V3=V2+(5,0). So V1=(358.002,304.412), V2=(358.002,354.412).
+
+Difference V2-V1 = (0, 50). That is 2*width*(cos_t maybe)? Actually V1=(cx+width*sin_t, cy-width*cos_t), V2=(cx-width*sin_t, cy+width*cos_t).
+
+Difference V2-V1 = (-2*width*sin_t, 2*width*cos_t). Our diff=(0,50). So -2*width*sin_t=0 => sin_t=0. Then 2*width*cos_t=50 => cos_t=1 => width=25.
+
+Check: if sin_t=0, cos_t=1:  
+V1=(cx, cy-width), V2=(cx, cy+width). Indeed same x, diff=2*width=50 => width=25.
+
+Also midpoint (cx,cy) = average of V1,V2 = (358.002, 329.412). Actually average of 304.412 and 354.412 = 329.412. Yes.
+
+So x0,y0 = (358.002, 329.412).
+
+Now cos_t,sin_t from get_cos_sin(x1_arg,y1_arg, x0_arg,y0_arg) = get_cos_sin(x1,y1,x0,y0) where x1,y1 are original coords? Wait variable confusion: In bracket call: get_cos_sin(x1, y1, x0, y0) actually x1,y1,x0,y0 are the parameters of _get_bracket. So inside get_cos_sin: x0_param = our x1, y0_param = our y1, x1_param = our x0, y1_param = our y0.
+
+Calculate dx = x1_param - x0_param = our x0 - our x1. dy = our y0 - our y1.  
+Then cos_t = dx/d, sin_t=dy/d.
+
+We found cos_t=1, sin_t=0 => dx>0, dy=0 => our x0 > our x1? Wait dx = our x0 - our x1 = positive, dy=0 => our y0=our y1. But we have our x0=358.002, our y0=329.412 and we haven't found our x1,y1 yet.
+
+cos_t=1 implies our x0-our x1 = positive d, our y0-our y1=0. dy=0 => our y0=our y1=329.412. Then our x0 - our x1 = d = sqrt((our x0-our x1)^2) >0 => our x0 > our x1.
+
+We have our x0=358.002 and our x1 <358.002, so direction points from x1 to x0 to the right, angle 0 degrees.  
+
+So our x1 could be anything less, but note length=5 from earlier. With cos_t=1, sin_t=0, length=5 => dx=5,dy=0. That matches.
+
+We can guess our x1 maybe 353.002? Because direction from (x1,y1) to (x0,y0) -> (358.002-353.002)=5 so x1=353.002. And y1=329.412.
+
+Now angle parameter: they do rotation if angle != 0. In our case, vertices_arrow unchanged? Let’s check: V0,V1,V2,V3 as given. If angle=0, transform not applied. If angle≠0, we might get those exact values from rotation? Maybe easier: rotate_deg_around(x0,y0,angle) applied to original points. Our final vertices are at y≈304.412 and 354.412, symmetric around y0=329.412, so likely angle=0 or 180? Actually if angle 0, original points unchanged. Let’s test: If angle=0, original vertices:  
+V1=(x1,y1)=(cx + width*sin_t,cy-width*cos_t) = (358.002, 304.412) (since sin_t=0, cos_t=1) so (358.002,329.412-25)=304.412 ✓.  
+V2=(358.002,354.412) ✓.  
+V0=V1+(5,0)=(363.002,304.412) ✓.  
+V3=V2+(5,0)=(363.002,354.412) ✓.
+
+Yes, exactly matches. So angle=0.
+
+Thus angle=0.
+
+Now self: Not used in calculation except angle? No, self not used except maybe fill? But not in this method except maybe transformations? No. But we need self parameters possibly from Curve constructor defaults: head_length=0.4, head_width=0.2, widthA=1, widthB=1, lengthA=0.2, lengthB=0.2, angleA=0, angleB=0, scaleA=None, scaleB=None, arrow='-' given. The flags _beginarrow_head etc set based on arrow string, default arrow='-' means beginarrow='' ? Wait arrow.split('-') -> ("", "") for '-'. So beginarrow="" and endarrow="" => no heads or brackets? Actually code: beginarrow="", not in ('<','<|',']','|') so no begin head/bracket flags. So _beginarrow_head=False, _beginarrow_bracket=False, _endarrow_head=False, _endarrow_bracket=False.
+
+So the self block: values from defaults? Or maybe custom? No evidence in output to infer otherwise, so use defaults from __init__.
+
+Given angle=0, they didn't need self. So default self except fillbegin/fillend not in structure, so we use given keys.
+
+We have:  
+head_length=0.4, head_width=0.2, widthA=1.0, widthB=1.0, lengthA=0.2, lengthB=0.2, angleA=0, angleB=0, scaleA=None, scaleB=None, _beginarrow_head=False, _beginarrow_bracket=False, _endarrow_head=False, _endarrow_bracket=False.
+
+Thus final input:
+
+x0=358.0020718742162, y0=329.4117647058823? Wait we had 329.412?? Let's get exact number: average of 304.4117647058823 and 354.4117647058823 = (304.4117647058823+354.4117647058823)/2 = 658.8235294117646/2 = 329.4117647058823. Yes exact. And width=25.
+
+x1 = x0 - 5 = 353.0020718742162, y1=329.4117647058823.
+
+Length=5.
+
+Angle=0.
+
+Check dx=5 from cos_t=1 length=5.
+
+Everything consistent.
+
+Final thought done.
+
+[INPUT]
+```
+{
+    "self": {
+        "head_length": 0.4,
+        "head_width": 0.2,
+        "widthA": 1.0,
+        "widthB": 1.0,
+        "lengthA": 0.2,
+        "lengthB": 0.2,
+        "angleA": 0,
+        "angleB": 0,
+        "scaleA": null,
+        "scaleB": null,
+        "_beginarrow_head": false,
+        "_beginarrow_bracket": false,
+        "_endarrow_head": false,
+        "_endarrow_bracket": false
+    },
+    "args": {
+        "x0": 358.0020718742162,
+        "y0": 329.4117647058823,
+        "x1": 353.0020718742162,
+        "y1": 329.4117647058823,
+        "width": 25.0,
+        "length": 5.0,
+        "angle": 0
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

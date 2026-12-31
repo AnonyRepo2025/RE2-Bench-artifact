@@ -1,0 +1,141 @@
+[THOUGHT]
+The method `_eval_pos_neg` is called with `self = "-phi"`. Since `-phi` as a Mul would likely be represented as `Mul(-1, phi)`, but here `self.args` requires iterating over the factors. However, let's reason carefully: `-phi` is a Mul of `-1` and `phi`. The sign parameter is 1.
+
+We iterate over `self.args`:
+- For `-1`: `-1` is extended_positive? No → check extended_negative → Yes (since -1 < 0) → sign = -sign = -1. Branch: is_extended_negative taken=Y for this element.
+- For `phi` (symbol, assume positive? Actually phi is golden ratio ≈ 1.618, so it's positive). For `phi`: `phi.is_extended_positive` is True → continue. Branch taken=Y.
+
+So encountered branches:
+1. Line 28: first arg (-1): is_extended_positive? N.
+2. Line 30: is_extended_negative? Y → sign flips.
+3. Line 28: second arg (phi): is_extended_positive? Y.
+End loop.
+
+Wait — but `phi` in sympy: `phi` is the golden ratio, which is positive. Yes, `phi.is_extended_positive` is True.
+
+So branch records for line 28: first N (for -1), then Y (for phi). Line 30: Y (only checked when line 28 is N, so only for -1). Lines 32, 36, 39, 41, 46: never reached because we either continued or flipped sign. Actually after -1 (extended_negative) we don't check other elifs — we go to next iteration. So for -1: line 28 N, line 30 Y, rest skipped. For phi: line 28 Y, rest skipped.
+
+So final list per branch:
+Line 28: ['N', 'Y'] (two encounters)
+Line 30: ['Y'] (one encounter, only for -1)
+Line 32: [] (never reached)
+Line 36: [] (never reached)
+Line 39: [] (never reached)
+Line 41: [] (never reached)
+Line 46: [] (never reached)
+
+But the code expects a list maybe just for how many times that branch point is encountered. For line 28 encountered twice → ['N','Y']. For line 30 encountered once → ['Y']. Others → [] (empty list) since never encountered? But might not occur in execution trace. We'll annotate just as per encountered. So lines 32,36,39,41,46 → [].
+
+After loop: sign is -1 so line 52 false, line 54 sign<0 → True → return False.
+
+So annotation:
+
+Line 28: ['N','Y'] (first -1 not positive, second phi positive)
+Line 30: ['Y'] (for -1)
+Line 32: [] 
+Line 36: [] 
+Line 39: [] 
+Line 41: [] 
+Line 46: []
+
+But wait — is `-phi` represented as `Mul(-1, phi)` with args order (-1, phi)? Typically yes. sign initially 1.
+
+Let me double check: in sympy, `-phi` is indeed a Mul with args (-1, phi). So the iteration order is (-1, phi).
+
+Yes.
+
+But must we be careful that `phi.is_extended_positive` is True? Yes, golden ratio positive.
+
+Also -1 is extended_negative True.
+
+So line 28 for -1: is_extended_positive? False → N.
+line 30 for -1: is_extended_negative? True → Y.
+So sign becomes -1.
+Next: phi: line 28: is_extended_positive? True → Y → continue.
+
+So records: line 28: N then Y → ['N','Y'].
+line 30: Y → ['Y'].
+Others: [].
+
+Line 52: sign==1? No → not taken but there's no branch marker? Actually line 52 has no marker. Only 28,30,32,36,39,41,46 have markers.
+
+Hence answer.
+
+But line 32,36,39,41,46: [] because never encountered. The instruction says append for each time that branch point is encountered. If never encountered, list is empty. So we put [].
+
+So:
+
+28: ['N','Y']
+30: ['Y']
+32: []
+36: []
+39: []
+41: []
+46: []
+
+Check if line 32,36,39,41,46 ever encountered? No, because for each arg, we go through elif chain until one matches; for -1 matched at line 30, for phi matched at line 28. So only lines 28 and 30 encountered.
+
+Thus final.
+
+But careful: Are we sure phi is not extended_negative? Yes.
+
+Thus final answer.
+[/THOUGHT]
+
+[ANSWER]
+1 from typing import TYPE_CHECKING, ClassVar, overload, Literal
+2 from .operations import AssocOp, AssocOpDispatcher
+3 from .logic import fuzzy_not, _fuzzy_group
+4 from .expr import Expr
+5 from .kind import KindDispatcher
+6 from sympy.functions.elementary.complexes import sign
+7 from sympy.functions.elementary.complexes import sign
+8 
+9 class Mul(Expr, AssocOp):
+10     __slots__ = ()
+11     is_Mul = True
+12     _args_type = Expr
+13     _kind_dispatcher = KindDispatcher('Mul_kind_dispatcher', commutative=True)
+14     identity: ClassVar[Expr]
+15     if TYPE_CHECKING:
+16 
+17         def __new__(cls, *args: Expr | complex, evaluate: bool=True) -> Expr:
+18             ...
+19 
+20         @property
+21         def args(self) -> tuple[Expr, ...]:
+22             ...
+23     _eval_is_commutative = lambda self: _fuzzy_group((a.is_commutative for a in self.args))
+24 
+25     def _eval_pos_neg(self, sign):
+26         saw_NON = saw_NOT = False
+27         for t in self.args:
+28             if t.is_extended_positive: ## [BRANCH]taken=['N', 'Y'][/BRANCH]
+29                 continue
+30             elif t.is_extended_negative: ## [BRANCH]taken=['Y'][/BRANCH]
+31                 sign = -sign
+32             elif t.is_zero: ## [BRANCH]taken=[] [/BRANCH]
+33                 if all((a.is_finite for a in self.args)):
+34                     return False
+35                 return
+36             elif t.is_extended_nonpositive: ## [BRANCH]taken=[] [/BRANCH]
+37                 sign = -sign
+38                 saw_NON = True
+39             elif t.is_extended_nonnegative: ## [BRANCH]taken=[] [/BRANCH]
+40                 saw_NON = True
+41             elif t.is_positive is False: ## [BRANCH]taken=[] [/BRANCH]
+42                 sign = -sign
+43                 if saw_NOT:
+44                     return
+45                 saw_NOT = True
+46             elif t.is_negative is False: ## [BRANCH]taken=[] [/BRANCH]
+47                 if saw_NOT:
+48                     return
+49                 saw_NOT = True
+50             else:
+51                 return
+52         if sign == 1 and saw_NON is False and (saw_NOT is False):
+53             return True
+54         if sign < 0:
+55             return False
+[/ANSWER]

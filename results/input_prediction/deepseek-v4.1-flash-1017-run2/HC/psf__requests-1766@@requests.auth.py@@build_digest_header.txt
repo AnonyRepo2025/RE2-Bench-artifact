@@ -1,0 +1,64 @@
+We are given the output header and need to backtrack the input.
+
+1. The output:
+```
+Digest username="user", realm="me@kennethreitz.com", nonce="2cb6ca3bd92f46300c21bc6652450899", uri="/digest-auth/auth/user/pass", response="d4094e09aabba1d50d126a165bd3e460", opaque="3b88561378508443a8b14a91ec359904", algorithm="MD5", qop="auth", nc=00000001, cnonce="53e3a9c0a7352f78"
+```
+Let's extract:
+- username="user" → self.username = "user".
+- realm="me@kennethreitz.com" → self.chal['realm'] = "me@kennethreitz.com".
+- nonce="2cb6ca3bd92f46300c21bc6652450899" → self.chal['nonce'].
+- opaque="3b88561378508443a8b14a91ec359904" → self.chal['opaque'].
+- algorithm="MD5" → self.chal['algorithm'] = "MD5".
+- qop="auth" present → self.chal['qop'] = "auth".
+- nc=00000001 → self.nonce_count = 1 (we can see ncvalue = "%08x" % 1 = "00000001").
+- The function outputs uri="/digest-auth/auth/user/pass". uri is path from urlparse(url) + query if present. Since no query is shown, url must have path "/digest-auth/auth/user/pass".
+- method? We predict method used in hash. Could we figure method from response? Possibly known example from requests digest auth test: typical method GET. The uri "/digest-auth/auth/user/pass" matches httpbin's digest auth test endpoint. That endpoint is usually accessed with GET.
+
+We need password too? From example in requests library, this is known HTTPDigestAuth('user', 'pass') with url "http://httpbin.org/digest-auth/auth/user/pass". The response digest "d4094e09aabba1d50d126a165bd3e460" is from test data with MD5. Let's check if we can deduce: method GET, url without query, HA1=md5("user:me@kennethreitz.com:pass"). Known digest example from tests, yes it uses password 'pass'.
+
+We also need last_nonce initially? The header uses nonce in response, last_nonce is previous nonce. Since nc=00000001, it's first nonce (or new nonce). If first time, self.last_nonce was probably '' initially in __init__. In __call__ it only adds header if last_nonce truthy, but here build_digest_header might be called from handle_401 after 401 response where last_nonce not yet set from previous. So last_nonce='' would make nonce != last_nonce → nonce_count=1. So last_nonce=''.
+
+- self.nonce_count becomes 1 after call, but input had initial value? At input time, before computing, nonce_count was 0, but after build_digest_header it's 1. Input state before running build_digest_header—well the method modifies nonce_count. Since structure is "self" before call, nonce_count=0 initially.
+
+- chal dict has keys realm, nonce, qop, opaque, algorithm, stale. stale not in output header, possibly missing or None. parse_dict_header would fill chal with what's in header. stale maybe not present, so None or missing key. In structure it's there, we can set None.
+
+- pos: None? Not relevant for build_digest_header call directly. Probably None if not set.
+
+- num_401_calls: only set when __call__ sets it via handle_401? Not necessarily. Could be 1 if handle_401 called once. Not needed for build_digest_header, but structure has it possibly 1? Since we're at build_digest_header from handle_401 after first 401, num_401_calls was incremented to 2? Wait: In handle_401, initial num_401_calls = getattr(self, 'num_401_calls', 1). On first 401, it's 1 then set to 2. Then build_digest_header called. So num_401_calls=2 at call time. But is that in structure? They put num_401_calls there. We can put 2.
+
+- args: method = "GET", url = "http://httpbin.org/digest-auth/auth/user/pass" (or without scheme? urlparse still works). In requests tests, url is full.
+
+Now fill in:
+
+self: username="user", password="pass", last_nonce="", nonce_count=0, chal: realm="me@kennethreitz.com", nonce="2cb6ca3bd92f46300c21bc6652450899", qop="auth", opaque="3b88561378508443a8b14a91ec359904", algorithm="MD5", stale=None, pos=None, num_401_calls=2.
+args: method="GET", url="http://httpbin.org/digest-auth/auth/user/pass".
+kwargs: {}
+
+[INPUT]
+```
+{
+    "self": {
+        "username": "user",
+        "password": "pass",
+        "last_nonce": "",
+        "nonce_count": 0,
+        "chal": {
+            "realm": "me@kennethreitz.com",
+            "nonce": "2cb6ca3bd92f46300c21bc6652450899",
+            "qop": "auth",
+            "opaque": "3b88561378508443a8b14a91ec359904",
+            "algorithm": "MD5",
+            "stale": null
+        },
+        "pos": null,
+        "num_401_calls": 2
+    },
+    "args": {
+        "method": "GET",
+        "url": "http://httpbin.org/digest-auth/auth/user/pass"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

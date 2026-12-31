@@ -1,0 +1,145 @@
+We are given a SymPy `Mul` matching problem:  
+
+self = `sin(x*a_)**n_*cos(x*a_)**m_`  
+expr = `cos(x)`  
+
+Both are commutative, so we go into `_matches_commutative`.
+
+The pattern is a product of two factors:  
+- `sin(x*a_)**n_`  
+- `cos(x*a_)**m_`  
+
+The target expression is `cos(x)` — a single term, no explicit product.
+
+Step-by-step reasoning:
+
+---
+
+1. **Initial equality check**  
+   `self == expr`? No, the pattern has sin and cos, target is only cos.
+
+2. **Simple matches**  
+   Try `_matches_simple`. The target is `cos(x)` — that matches only one factor's base pattern shape?  
+   `cos(x*a_)**m_` can match `cos(x)` if:  
+   - `x*a_` matches `x` → `a_ = 1`  
+   - `m_ = 1` (since `cos(x)**1 = cos(x)`)  
+
+   But before confirming, check the simple match: For a Mul pattern to match a non-Mul expression in simple way, is that possible? Simple match would happen if self were exactly the same type? Not exactly here. `_matches_simple` tries for both being Mul/Add/Pow/Symbol in similar structures. Here, `self` is a Mul, `expr` is `cos(x)` (a cos function). They are not both Mul, so `_matches_simple` returns None.
+
+3. **Exact part extraction**  
+   Separate wild part and exact part in `self.args`:  
+   - `sin(x*a_)**n_` has Wild (`a_`, `n_`, maybe `m_` not here) → goes to wild_part  
+   - `cos(x*a_)**m_` also has Wild (`a_`, `m_`) → wild_part  
+
+   Both factors contain Wild, so exact_part is empty.
+
+   So exact_part = none → go to main matching loop.
+
+4. **Main matching loop**  
+   `expr` remains `cos(x)` initially.  
+   Try substituting each wild factor into target.
+
+   One exact factor in pattern is `cos(x*a_)**m_` (which contains Wild a_, m_, but also concrete `cos` and `x`).
+
+   Matching `cos(x*a_)**m_` against `cos(x)`:
+
+   This is a `Pow` pattern: base = `cos(x*a_)`, exp = `m_`.  
+
+   Target `cos(x)` is not a Pow — it's a `cos` function (Pow with exp=1 implicitly). But SymPy’s matcher for Pow vs non-Pow might first consider target as `expr**1`. In `_matches_commutative`, there’s code:
+
+   > if self.is_Mul:  
+   >   if expr.is_Pow and expr.exp.is_Integer: ... [but here we’re matching a factor, not the whole Mul]
+
+   Wait, we are iterating over wild_part factors matching separately. When matching factor `cos(x*a_)**m_` to `cos(x)`:
+
+   Factor is Pow(base=cos(x*a_), exp=m_). Target=cos(x) → target is not Pow, but in SymPy, `cos(x)` is `cos(x)**1`? In SymPy, `cos(x).is_Pow` is False. But `Pow` matching in `_matches_commutative` has code to handle turning `expr` into Pow-like when `self.is_Pow`? No, that code is when self is Mul, not for individual factor’s matching.
+
+   Actually, the match call: `w.matches(last_op, repl_dict)` where w = factor, last_op = target expression (starting with whole expr). We loop over all last_op from expr_list = (identity,)+args. For Mul, identity=1.
+
+   First last_op = 1 (identity) → no match.  
+   Next last_op = cos(x).
+
+   w.matches(cos(x), {}) for w = `cos(x*a_)**m_`:
+
+   - w is Pow, target is not Pow? In SymPy, `Pow.matches` (inherited from Expr’s matches? Actually matches is in Basic, and there’s special handling for Pow in _matches_commutative? No, when we call w.matches, w is a Pow object, its class might override matches? Pow probably uses _matches_commutative too if commutative.
+
+   Let’s check: `cos(x*a_)**m_` is Pow, commutative. So it goes to `_matches_commutative`.
+
+   Inside that, `self=Pow, expr=cos(x)`.  
+   They are not equal. Simple match? Possibly: Pow._matches_simple checks if expr is Pow with same base/exp? Here expr is not Pow, so fail.
+
+   Exact part none in Pow? Pow has args (base, exp). base=cos(x*a_) contains Wild a_, exp=m_ is Wild → both have Wild → exact_part empty.
+
+   Main loop: expr=cos(x), not Add/Mul.  
+   expr_list = (1, cos(x)) (identity for Pow is 1).
+
+   Try w= base=cos(x*a_) (wild inside), or w=exp=m_? The loop iterates reversed(wild_part) for each last_op.
+
+   Let’s see factor’s wild_part = [base=cos(x*a_), exp=m_] (both contain Wild). Reversed: first try exp=m_ match with last_op=cos(x):
+
+   m_.matches(cos(x), {}) → m_ is Wild → returns {m_: cos(x)}.
+
+   Then d2 = self.xreplace({m_:cos(x)}).matches(expr=cos(x), repl_dict={m_:cos(x)}):
+
+   self.xreplace gives (cos(x*a_))**cos(x). This must match cos(x). This is Pow with exp=cos(x). Matching Pow vs cos(x)? Probably fails because exp doesn’t match.
+
+   Next try base=cos(x*a_) match with last_op=cos(x):
+
+   cos(x*a_) is cos function → cos.matches(cos(x)): Function.matches would match arguments: cos(x*a_).matches(cos(x)) → match x*a_ with x → a_=1.
+
+   So repl_dict={a_:1}.
+
+   Then check whole: self.xreplace({a_:1}) = sin(x)**n_*cos(x)**m_. Must match cos(x). This is Mul vs cos(x).
+
+   This Mul pattern vs cos(x) — notice cos(x) can match cos(x)**m_ with m_=1, but then sin(x)**n_ must match 1 (identity), so n_=0 maybe? But sin(x)**0=1, so product=cos(x)**1 = cos(x). So possible.
+
+   Continue matching: self.xreplace({a_:1}) is Mul(sin(x)**n_, cos(x)**m_). Matches cos(x):
+
+   This Mul pattern vs non-Mul target: Mul._matches_commutative again, exact_part? Both factors have Wild n_ or m_, so wild_part=both, exact_part empty.
+
+   Main loop: expr=cos(x). expr_list=(1, cos(x)).  
+
+   Try w=cos(x)**m_ match with cos(x) → repl_dict={m_:1} → xreplace in pattern: sin(x)**n_*cos(x)**1 matches cos(x)? That requires sin(x)**n_ matches 1 → n_=0 possible.
+
+   sin(x)**n_ matches 1: Power with base=sin(x), exp=n_ vs 1. 1 is identity for Mul? Yes. In Mul matching, identity=1 can appear as last_op=1 before cos(x).
+
+   In Mul match, expr_list=(1, cos(x)) reversed → last_op=cos(x) first, then last_op=1.
+
+   Try last_op=cos(x):
+
+   Try w=sin(x)**n_ match cos(x): fails.  
+   Try w=cos(x)**m_ match cos(x): succeeds m_=1. Then check remaining pattern sin(x)**n_ matches expr=cos(x) with repl_dict m_=1? That would fail because sin≠cos.
+
+   So move to last_op=1:  
+   Try w=sin(x)**n_ match 1: sin(x)**n_ vs 1 → maybe n_=0 works. So repl_dict={n_:0}. Then check whole pattern self.xreplace({n_:0}) = 1*cos(x)**m_ matches expr=cos(x)? Yes, m_=1, repl_dict updated {n_:0, m_:1}. Works.
+
+   So from this branch: a_=1, n_=0, m_=1.
+
+But check original: sin(x*1)**0*cos(x*1)**1 = 1*cos(x) = cos(x) matches target. Yes.
+
+We must also consider if there's other solution like m_ possibly neg? But cos(x) is target, exp must be 1 to get cos(x) exactly (m_=1). n_=0 to eliminate sin term. a_=1 because x*a_=x.
+
+Could a_ be something else? x*a_=x → a_=1 is only solution for symbolic x non-zero. Yes.
+
+So final repl_dict: {a_:1, m_:1, n_:0}.
+
+---
+
+**Final answer:**
+```
+{
+    "a_": 1,
+    "m_": 1,
+    "n_": 0
+}
+```
+
+[OUTPUT]
+```
+{
+    "a_": 1,
+    "m_": 1,
+    "n_": 0
+}
+```
+[/OUTPUT]

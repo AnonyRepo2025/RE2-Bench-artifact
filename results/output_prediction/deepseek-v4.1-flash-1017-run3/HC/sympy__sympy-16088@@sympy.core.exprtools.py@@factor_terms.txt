@@ -1,0 +1,57 @@
+I'll work through this step by step.
+
+First, let's understand the input:
+
+- `expr = "2*x/(a**2*x**2 - a**2*y**2)"`
+- `factor_terms` starts with `expr = sympify(expr)`. 
+- The string is parsed into a SymPy expression: `2*x/(a**2*x**2 - a**2*y**2)`.
+
+Now we follow `do(expr)`:
+
+1. `expr` is a `Mul` (actually `2*x * (a**2*x**2 - a**2*y**2)**(-1)`), so it is `Basic` and not `Atom`.
+2. It's not `Pow`, `Function`, not iterable, and it has `args_cnc`.
+3. Not a `Sum` or `Integral`.
+4. `cont, p = expr.as_content_primitive(radical=False, clear=False)`. The content of the Mul here: coefficient 2? The expression `2*x/(...)` — content primitive would pull out common factors. But here denominator is `a**2*(x**2 - y**2)` possibly factored. Actually, `as_content_primitive` on a Mul returns (content, primitive) where content is rational number factor and primitive is rest.
+
+Wait, but this expression `2*x/(a**2*x**2 - a**2*y**2)` as a Mul: numerator `2*x`, denominator `a**2*(x**2 - y**2)`. But denominator isn't factored symbolically by SymPy automatically. The expression is not automatically factored in denominator. So `as_content_primitive` sees Mul with args: `2`, `x`, `(a**2*x**2 - a**2*y**2)**(-1)`. Content would be `2` possibly but denominator is a Pow with negative exponent which is Add inside.
+
+Actually `as_content_primitive` only factors out Rational content from the top-level Mul. Here `2` is rational coefficient. So `cont = 2`, `p = x/(a**2*x**2 - a**2*y**2)`.
+
+But wait, does `as_content_primitive` factor deeper? It does `radical=False`, so it's just content/primitive splitting: for Mul, it extracts gcd of coefficients of all Mul args. The `(denom)**(-1)` has coefficient 1, so rational content = 2.
+
+Check `p.is_Add`? No, `p` is Mul again: `x * (a**2*x**2 - a**2*y**2)**(-1)`. So not Add.
+
+5. `elif p.args:` — yes, `p` is Mul with args `(x, (a**2*x**2 - a**2*y**2)**(-1))`. So `p = p.func(*[do(a) for a in p.args])`.
+
+   - `do(x)`: x is Symbol (Atom) → returns x.
+   - `do((a**2*x**2 - a**2*y**2)**(-1))`: This is `Pow`, so it goes into first if: `expr.is_Pow` → True. So `args = expr.args` = `(a**2*x**2 - a**2*y**2, -1)`.
+     - `do(a**2*x**2 - a**2*y**2)`: This is Add. Not Atom, is Basic. Not Pow/Function/iterable, has args_cnc. `as_content_primitive`: The Add has terms `a**2*x**2` and `-a**2*y**2`. Common factor `a**2`. So `cont = a**2`, `p = x**2 - y**2`. 
+       - `p.is_Add` = True. `list_args = [x**2, -y**2]`. None of them have coeff -1 extractable? `x**2` coeff 1, not -1. `-y**2` coeff -1, extract_multiplicatively(-1) gives y**2, so not None. So condition all(...) fails because x**2 doesn't have -1 factor. So skip sign flips.
+       - special = {} — for each term, `b, e = a.as_base_exp()`. For `x**2`: b=x, e=2, e.is_Mul=False. For `-y**2`: this is Mul(-1, y**2), as_base_exp? Actually `-y**2` is Mul(-1, Pow(y,2)), so `as_base_exp` might return `(-y**2, 1)`? Actually for Mul, `as_base_exp` returns `(self, S.One)` unless it's a Pow. So e=1, not Mul. So special stays empty.
+       - `p = Add._from_args(list_args)` = x**2 - y**2.
+       - `p = gcd_terms(p, isprimitive=True, clear=clear, fraction=fraction).xreplace(special)` — gcd_terms with isprimitive=True on x**2 - y**2 gives same (no common factor beyond 1). So p = x**2 - y**2.
+       - `rv = _keep_coeff(cont, p, clear=clear, sign=sign)` = `a**2*(x**2 - y**2)`.
+     - So `do(a**2*x**2 - a**2*y**2)` returns `a**2*(x**2 - y**2)`.
+     - `do(-1)`: -1 is Integer (Atom) → returns -1.
+     - So newargs = `(a**2*(x**2 - y**2), -1)`.
+     - `expr.func(*newargs)` = `(a**2*(x**2 - y**2))**(-1)`.
+   - So `p` after the args loop = `x * (a**2*(x**2 - y**2))**(-1)` = `x/(a**2*(x**2 - y**2))`.
+6. `rv = _keep_coeff(cont, p, clear=clear, sign=sign)` = `2 * x/(a**2*(x**2 - y**2))` = `2*x/(a**2*(x**2 - y**2))`.
+
+Thus the output is `2*x/(a**2*(x**2 - y**2))`.
+
+In string form, SymPy would print it as `2*x/(a**2*(x**2 - y**2))` or maybe `2*x/(a**2*(x**2 - y**2))`. 
+
+Let's check: original denominator was `a**2*x**2 - a**2*y**2`, which is mathematically `a**2*(x**2 - y**2)`. So factored denominator appears.
+
+SymPy's str of `2*x/(a**2*(x**2 - y**2))` → `"2*x/(a**2*(x**2 - y**2))"`.
+
+So output:
+
+[OUTPUT]
+```
+{
+    "output": "2*x/(a**2*(x**2 - y**2))"
+}
+```
+[/OUTPUT]

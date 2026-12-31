@@ -1,0 +1,124 @@
+We need to figure out what inputs to `_check_w_h` produce the output given:
+
+```
+[
+    [[1., 1.], [1., 1.]],
+    [[1., 1.], [1., 1.]]
+]
+```
+
+That output looks like `(W, H)` where both are 2×2 arrays filled with ones.
+
+---
+
+**Step 1 – Determine which branch in `_check_w_h` is taken.**
+
+The output has both `W` and `H` returned.  
+Looking at `_check_w_h`:
+
+- If `init == 'custom'` and `update_H=True`:  
+  It checks given W and H, maybe sets `_n_components` from H.shape[0], returns `(W, H)` unchanged.  
+  The given W and H would need to be 2×2 arrays of ones.
+
+- If `update_H=False`:  
+  It ignores input W, checks H, sets `_n_components` from H.shape[0], then creates W.  
+  W is either filled with `avg = sqrt(X.mean() / n_components)` if solver == 'mu', or zeros otherwise.  
+  To get W all ones, we'd need `avg=1` → X.mean() = n_components. For 2×2 W all ones, n_components=2 → X.mean()=2.  
+  H must be given as 2×2 ones.
+
+- If `init != 'custom'` and `update_H=True`:  
+  It ignores given W/H, possibly sets `_n_components` from X.shape[1] if auto, then calls `_initialize_nmf`.  
+  We'd need `_initialize_nmf` to return W and H both 2×2 ones.
+
+---
+
+**Step 2 – Check easiest path: `init='custom'`, `update_H=True`.**
+
+Then output = input W, H as-is.  
+So W = [[1,1],[1,1]], H = [[1,1],[1,1]].  
+`_check_init` requires non-negative, not all zeros — ones are fine.  
+Shape checks: W shape (n_samples, n_components), H shape (n_components, n_features).  
+Here W is 2×2, H is 2×2 → n_samples=2, n_components=2, n_features=2.  
+If `_n_components == 'auto'`, it sets `_n_components = H.shape[0] = 2`.  
+So output matches.
+
+X shape must be (2, 2) for n_samples, n_features. X dtype must match W, H dtype (float64).  
+X values? In this branch, X is only used for shape and dtype check, not for values except check_non_negative? Wait — `_check_w_h` doesn't check X non-negativity here. But `_check_init` checks W and H non-negativity.  
+So X can be anything with shape (2,2), float64.
+
+---
+
+**Step 3 – Check the other possibility: `update_H=False`.**
+
+Then W is created as ones if solver='mu' and avg=1.  
+avg = sqrt(X.mean() / n_components) = 1 → X.mean() = n_components.  
+H given as 2×2 ones. `_n_components` from H.shape[0]=2 if auto.  
+Then W shape = (n_samples, n_components) = (2, 2) ones.  
+So X shape (2,2), mean=2 → all entries 2.  
+But is this more likely? The output doesn't tell us solver or update_H.  
+But `init='custom'` with update_H=True is simpler: no dependence on X.mean() or solver.
+
+---
+
+**Step 4 – Check `init != 'custom'`, update_H=True.**
+
+Then `_initialize_nmf` is called. To get W, H all ones:  
+If init='random': W = avg * abs(random normal), unlikely to be exactly ones.  
+If init='nndsvd' etc.: NNDSVD of X could yield ones only for special X, unlikely.  
+So less likely.
+
+---
+
+**Step 5 – Choose most plausible minimal assumption.**
+
+The simplest is: init='custom', update_H=True, W and H given as ones.  
+X shape (2,2) float64, values arbitrary (but non-negative? not checked here for X in this branch, but in practice X should be non-negative for NMF; but `_check_w_h` doesn't check X non-negativity).  
+We can set X to ones to be safe (mean=1, doesn't matter).  
+n_components can be 'auto' (then set to 2 from H.shape[0]) or 2 directly.  
+Let's set n_components=2 to be explicit, but 'auto' also works.  
+Other params: defaults.
+
+---
+
+**Step 6 – Fill structure.**
+
+- self: n_components=2, init='custom', beta_loss='frobenius', tol=0.0001, max_iter=200, random_state=None, alpha_W=0.0, alpha_H='same', l1_ratio=0.0, verbose=0, solver='mu' (or 'cd', doesn't matter here), shuffle=False (default for NMF? actually NMF has no shuffle param; but structure has it, so maybe None or False), n_features_in_=2, _n_components=2, _beta_loss='frobenius'.
+- args: X=[[1,1],[1,1]], W=[[1,1],[1,1]], H=[[1,1],[1,1]], update_H=True.
+- kwargs: {}.
+
+---
+
+[THOUGHT]
+The output (W, H) both 2×2 ones is most directly obtained if init='custom' and update_H=True: then W and H are passed in and returned unchanged after validation. For validation to pass, W and H must be non-negative, not all zeros, correct shapes: W (n_samples, n_components), H (n_components, n_features). With W and H both 2×2 ones, n_samples=2, n_components=2, n_features=2. X must be shape (2,2) and same dtype (float64) as W and H. If _n_components='auto', it will be set to H.shape[0]=2. Other parameters can be defaults. Therefore input is X=ones(2,2), W=ones(2,2), H=ones(2,2), update_H=True, init='custom', n_components=2 (or 'auto'), rest default.
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "n_components": 2,
+        "init": "custom",
+        "beta_loss": "frobenius",
+        "tol": 0.0001,
+        "max_iter": 200,
+        "random_state": null,
+        "alpha_W": 0.0,
+        "alpha_H": "same",
+        "l1_ratio": 0.0,
+        "verbose": 0,
+        "solver": "mu",
+        "shuffle": false,
+        "n_features_in_": 2,
+        "_n_components": 2,
+        "_beta_loss": "frobenius"
+    },
+    "args": {
+        "X": [[1.0, 1.0], [1.0, 1.0]],
+        "W": [[1.0, 1.0], [1.0, 1.0]],
+        "H": [[1.0, 1.0], [1.0, 1.0]],
+        "update_H": true
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

@@ -1,0 +1,111 @@
+We need to determine the input to `_eval_pos_neg` that yields a `null` output.
+
+The function returns:
+- `False` if sign remains 1, saw_NON is False, saw_NOT is False.
+- `False` if sign is negative at the end.
+- `True` if sign == 1, saw_NON is False, saw_NOT is False in the check *but* wait — actually looking carefully:
+
+The code:
+```python
+if sign == 1 and saw_NON is False and (saw_NOT is False):
+    return True
+if sign < 0:
+    return False
+```
+If neither condition is met, the function implicitly returns `None`.
+
+So to get `None`, we must:
+- Not have sign == 1 with both flags False
+- Not have sign < 0 at the end
+
+One way: Have `sign == 1` but `saw_NON == True` or `saw_NOT == True`. That avoids first return, and sign isn’t negative so avoids second return → implicit `None`.
+
+Example: one argument that is extended_nonpositive → sign = -1 → would violate sign==1. So that’s not good. Need sign stay 1 but saw_NON=True:
+
+`t.is_extended_nonnegative` True sets saw_NON=True without changing sign. If all others positive, sign stays 1, saw_NON=True → skip first True return, sign not negative → returns None.
+
+So: self.args = (positive number, nonnegative number) maybe.
+
+Or: When t.is_zero → checks if all finite → if yes returns False immediately — not None.
+
+So need: a nonnegative non-finite? For is_zero case? No.
+
+Actually easier: t.is_extended_nonnegative = True (like oo or a symbol declared nonnegative). Say one arg is `oo`: is_extended_positive is True? For oo: is_extended_positive=True so skips — doesn’t set saw_NON.
+
+Maybe a symbol x with is_extended_nonnegative=True but is_extended_positive=None; that sets saw_NON=True, sign unchanged, rest positive, sign=1 but saw_NON=True → returns None.
+
+To make the simulation simple, pick integer 2 (positive) and oo? No oo is positive.
+
+What about 2 and 0? t=0: is_zero → all finite? True → returns False. So no.
+
+What about 2 and a symbol with nonnegative assumption but not positive? That yields None.
+
+But input structure wants JSON, self must be the Mul instance — JSON can’t hold Mul object. Possibly they represent self as list of args? Maybe the JSON would be `"self": {"args": [...]}`? But given structure only self: XXX, args: sign: XXX.
+
+Probably input is self as list of args names? In example they gave dict with keys.
+
+We can construct a self containing one arg: a nonnegative but not positive non-finite? hmm.
+
+Maybe easier: two args: one extended_negative sets sign=-1 → final sign negative → returns False. Not None.
+
+How to get None? Make sign=1, but saw_NOT=True: from t.is_positive is False (like a negative number but sign gets flipped?). Wait: t.is_positive is False → sign=-sign (flip), saw_NOT=True. If sign started 1 → flips to -1 → final sign -1 → returns False. Not None.
+
+Another path: t.is_negative is False (like positive or zero?) but zero already handled. Maybe nonnegative non-zero? is_negative is False for positive too, but positive case already caught above. So if not positive, not negative but is_negative is False? This sets saw_NOT=True without sign flip. Example: t is oo? For oo: is_extended_positive=True catches earlier. For a symbol with is_positive=None but is_negative=False: saw_NOT=True, sign=1.
+
+Yes: symbol with assumption negative=False (i.e. nonnegative) but not positive → sets saw_NOT=True.
+
+So self.args could be (2, x) where x is nonnegative (is_negative=False). Then first arg positive skip, second arg: is_extended_positive? None, is_extended_negative? False, is_zero? False, is_extended_nonpositive? False, is_extended_nonnegative? Maybe True? That would set saw_NON=True anyway. Either way, ends with sign=1, saw_NOT=True → returns None. Success.
+
+Given JSON: represent self.args as list of strings maybe: `["2", "x"]`? But they want input to function in this call: `_eval_pos_neg(sign)`. So maybe self has one arg that triggers the None? Maybe single arg of type where is_extended_nonnegative=True? That sets saw_NON=True, sign=1 → returns None. Yes simplest.
+
+Example: self.args = (oo?) no. What single object has is_extended_nonnegative=True but not is_extended_positive? Actually oo is extended_positive=True. But maybe a symbol `x` with nonnegative=True assumption: is_extended_nonnegative=True → saw_NON=True, sign=1 → None.
+
+So self.args = (x,) where x is Symbol('x', nonnegative=True). sign=1 initially.
+
+Let’s check: sign=1, loop: t=x, x.is_extended_positive? None, is_extended_negative? False, is_zero? False, is_extended_nonpositive? False, is_extended_nonnegative? True → saw_NON=True. End: sign=1, saw_NON=True → first if fails, sign not <0 → returns None. Perfect.
+
+Thus input: self is the Mul instance with args=(x,) where x is nonnegative symbol; sign=1.
+
+Now format self as dict? In example they put it as dict of class attributes. Here self is Mul object, can't put object in JSON; likely they mean "self": list of args? But structure says self: XXX (any JSON). Given output null, any input that yields None is fine. We just need plausible representation. I'll use self: ["x"] maybe and args: {"sign": 1}. But x needs to be nonnegative: maybe specify args = ["x"] and separately note? Since structure only allows self XXX.
+
+Better to keep it abstract: put self as {"args": ["x"]} but x needs nonnegative assumption. Could put self as symbolic? Too complex.
+
+Simplest: pick self.args = (2, 3) — both positive: sign=1, saw_NON=False, saw_NOT=False → returns True not None. So that’s wrong.
+
+Pick self.args = ()? Loop doesn't run: sign=1, saw_NON=False, saw_NOT=False → returns True. Not None.
+
+Pick single arg: -2: sign flips to -1, saw_NON? is_extended_nonpositive=True? For -2: is_extended_negative=True? Yes caught above, sign flips no flags set initially. Actually: -2 is extended_negative True → sign=-1. Then end: sign=-1 → sign<0 True → returns False. Not None.
+
+What yields None? Need sign=1, but saw_NON=True or saw_NOT=True. How about single arg "0"? is_zero=True → all finite? True → returns False.
+
+What about arg = oo? is_extended_positive=True → skip. End: sign=1, flags False → True.
+
+What about arg = -oo: extended_negative True → sign=-1 → False.
+
+What about nan? Might return early due to is_zero None?
+
+Let’s try: arg is zoo (complex infinity)? is_extended_positive=None, extended_negative=None, is_zero=None? falls to else: return None. Actually else: return (implicit None). That works! t=zoo: all checks fail → else returns None immediately.
+
+So simplest: self.args = (zoo,) → _eval_pos_neg returns None directly in loop. That yields None. Sign can be anything (1 or -1), doesn’t matter.
+
+Thus input: self.args = (zoo,), sign=1.
+
+In JSON, represent zoo as "zoo" string maybe? Structure: self: XXX — could be ["zoo"] or {"args": ["zoo"]}. I'll keep consistent with example: self was dict with attributes of object—here Mul object has .args; so put self: {"args": ["zoo"]} and args: {"sign": 1}.
+
+Final answer.
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "args": ["zoo"]
+    },
+    "args": {
+        "sign": 1
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

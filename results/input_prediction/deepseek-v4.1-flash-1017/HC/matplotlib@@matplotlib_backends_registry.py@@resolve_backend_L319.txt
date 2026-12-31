@@ -1,0 +1,71 @@
+We are given that the output is `["agg", null]`.  
+
+First, note that `resolve_backend` returns a tuple `(backend, gui)` where `gui` is `None` if the framework is `"headless"`.  
+
+Since the returned backend is `"agg"` and `gui` is `None`, `resolve_backend` had to take a path where:
+
+1. `backend` input was `"agg"` (or something that resolved to `"agg"`, but simplest is it was `"agg"`).
+2. `_BUILTIN_BACKEND_TO_GUI_FRAMEWORK` has `"agg": "headless"`, so `gui = "headless"`.
+3. `gui` is not `"unknown"`, so it does not call `_get_gui_framework_by_loading`.
+4. It returns `("agg", None)` since `"headless"` gets mapped to `None`.
+
+Now, about internal state:
+
+- `_loaded_entry_points`: If the backend is in the built-in mapping (which `"agg"` is), then `_ensure_entry_points_loaded` is never called because `gui` is not `None` on the first lookup. So `_loaded_entry_points` stays at its initial value. In `__init__`, `_loaded_entry_points` starts as `False`. But wait — does it get changed elsewhere before `resolve_backend` is called? In the provided code, `__init__` sets it to `False`, and there's no other method called before `resolve_backend` in the given flow unless something else triggers it. Since `resolve_backend` didn't need entry points for `"agg"`, `_loaded_entry_points` should still be `False` at the time `resolve_backend` is called? Wait, careful: The structure asks for the state of `self` at the time `resolve_backend` is **called**, so `_loaded_entry_points` is `False` unless loaded beforehand. But let's check: if `resolve_backend` itself never triggered loading, then it's `False` at call time.
+
+Actually, look again: In `resolve_backend`, after checking builtin and `_backend_to_gui_framework`, if `gui` is still `None`, then check `_loaded_entry_points`. For `"agg"`, `gui` is `"headless"` (not None) right away, so nothing else happens.  
+Thus `_loaded_entry_points` = `False` at call time. But maybe the test or the calling context already forced entry point loading? The problem doesn't indicate that, so stick with default.
+
+Wait — `_loaded_entry_points` initial value is `False`, but maybe the test called something that loaded them before? No evidence. The structure expects XXX for that field, so likely `False`.
+
+- `_name_to_module`: Starts as `{'notebook': 'nbagg'}` from `__init__`. The structure shows `"notebook": XXX`. Since no entry points were loaded, nothing changed this dict. So `"notebook"` maps to `"nbagg"`.
+
+- `backend` argument: it's `"agg"` since that's what got returned.
+
+Thus input:
+
+```
+{
+    "self": {
+        "_loaded_entry_points": false,
+        "_backend_to_gui_framework": {},
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {
+        "backend": "agg"
+    },
+    "kwargs": {}
+}
+```
+
+Let’s verify step by step:
+
+1. `backend = "agg"` (string), lowercase it: still `"agg"`.
+2. `gui = _BUILTIN_BACKEND_TO_GUI_FRAMEWORK.get("agg")` → `"headless"`.
+3. `gui` is not None, skip unknown and entry point load.
+4. `gui != "unknown"`, skip loading module.
+5. Return `("agg", None)` since `"headless"` → None.
+
+Matches output `["agg", null]`.  
+
+Final answer:
+
+[INPUT]
+```
+{
+    "self": {
+        "_loaded_entry_points": false,
+        "_backend_to_gui_framework": {},
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {
+        "backend": "agg"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

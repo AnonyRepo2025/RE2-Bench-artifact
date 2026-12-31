@@ -1,0 +1,109 @@
+[THOUGHT]
+Let's trace the `__new__` method step by step.
+
+Input args structure: `args[0]` is a list of lists of Matrix objects. So:
+- args = [ [ [Matrix1, Matrix2], [Matrix3, Matrix4] ] ]
+- len(args) == 1 (True)
+- Evaluate condition line 13:  
+  `len(args) != 1` → False  
+  `not is_sequence(args[0])` → is_sequence(list) → True, so `not True` → False  
+  `len({isMat(r) for r in args[0]}) != 1`:  
+     args[0] = [ [M1,M2], [M3,M4] ], each r is a list of matrices.  
+     isMat(list) → getattr(list, 'is_Matrix', False) → False for each r.  
+     set is {False}, len=1, so `1 != 1` → False.  
+  So overall `False or False or False` → False → branch not taken → 'N'.
+
+Line 16: `if not isMat(rows):`  
+  rows = args[0] = list of lists → isMat(rows) = False → `not False` = True → branch taken → 'Y'.
+
+Line 17: `if rows and isMat(rows[0]):`  
+  rows non-empty (True), but isMat(rows[0]) → rows[0] is list, not matrix → False → condition False → branch not taken → 'N'.
+
+Line 19: `blocky = ok = len({len(r) for r in rows}) == 1`  
+  rows elements are lists: len(r) for each = 2 (both have 2 matrices). set={2}, len=1 → True. So blocky=ok=True.
+
+Line 20: `if ok:` True → branch taken → 'Y'.
+
+Line 22: loop over r in rows:  
+  r = [M1, M2] → i.rows for i in r → M1.rows = 2? Wait check matrices:  
+     M1 is 3x2 → rows=3; M2 is 3x3 → rows=3 → {3}, len=1 → ok=True.  
+     Second r = [M3, M4]: M3 is 2x2 → rows=2; M4 is 2x3 → rows=2 → ok=True.  
+  So ok stays True throughout, so `if not ok:` at line 23 never True. That means branch line 23 not taken for either iteration? Wait the marker at line 23 is inside loop:  
+  We check: iteration 1: ok=True → `if not ok` → False → not taken → 'N'.  
+  iteration 2: ok=True → False → not taken → 'N'.  
+  So outcomes for line 23: ['N', 'N'].
+
+Line 26: `if ok:` after loop (still True) → branch taken → 'Y'.
+
+Line 27: loop c in range(len(rows[0])) = 2:  
+  c=0: check cols: M1.cols=2, M3.cols=2 → {2}, len=1 → ok=True. `if not ok` line 29 → False → 'N'.  
+  c=1: M2.cols=3, M4.cols=3 → {3}, len=1 → ok=True. `if not ok` line 29 → False → 'N'.  
+  Outcomes for line 29: ['N', 'N'].
+
+Line 31: `if not ok:` → ok=True → `not True`=False → not taken → 'N'.
+
+Line 33: `if blocky and ok:` → blocky=True, ok=True → True → branch taken → 'Y' → raises ValueError (so code stops here? Actually raises exception, so subsequent lines not executed.)
+
+Wait: line 33 if taken raises ValueError, so execution stops? Yes, raise ends function.
+
+But was blocky and ok True? Yes. So line 33 taken → 'Y'.
+
+But careful: line 29 outcomes are correct? Yes, but we need to confirm execution reaches line 31, 33. Yes ok=True so line 31 not taken, proceed to line 33, taken.
+
+Thus branches:
+
+Line 13: ['N']  
+Line 16: ['Y']  
+Line 17: ['N']  
+Line 20: ['Y']  
+Line 23: ['N', 'N']  
+Line 29: ['N', 'N']  
+Line 33: ['Y']
+
+Double-check loop iterations at line 22: rows length=2. yes.
+
+Editing to output.
+
+[/THOUGHT]
+
+[ANSWER]
+1 from sympy.core import Basic, Add, Mul, S
+2 from sympy.utilities.iterables import is_sequence, sift
+3 from sympy.utilities.misc import filldedent
+4 from sympy.matrices.expressions.matexpr import MatrixExpr, MatrixElement
+5 from sympy.matrices.immutable import ImmutableDenseMatrix
+6 from sympy.matrices.immutable import ImmutableDenseMatrix
+7 
+8 class BlockMatrix(MatrixExpr):
+9 
+10     def __new__(cls, *args, **kwargs):
+11         from sympy.matrices.immutable import ImmutableDenseMatrix
+12         isMat = lambda i: getattr(i, 'is_Matrix', False)
+13         if len(args) != 1 or not is_sequence(args[0]) or len({isMat(r) for r in args[0]}) != 1: ## [BRANCH]taken=[N][/BRANCH]
+14             raise ValueError(filldedent('\n                expecting a sequence of 1 or more rows\n                containing Matrices.'))
+15         rows = args[0] if args else []
+16         if not isMat(rows): ## [BRANCH]taken=[Y][/BRANCH]
+17             if rows and isMat(rows[0]): ## [BRANCH]taken=[N][/BRANCH]
+18                 rows = [rows]
+19             blocky = ok = len({len(r) for r in rows}) == 1
+20             if ok: ## [BRANCH]taken=[Y][/BRANCH]
+21                 for r in rows:
+22                     ok = len({i.rows for i in r}) == 1
+23                     if not ok: ## [BRANCH]taken=[N, N][/BRANCH]
+24                         break
+25                 blocky = ok
+26                 if ok:
+27                     for c in range(len(rows[0])):
+28                         ok = len({rows[i][c].cols for i in range(len(rows))}) == 1
+29                         if not ok: ## [BRANCH]taken=[N, N][/BRANCH]
+30                             break
+31             if not ok:
+32                 ok = len({sum((i.cols for i in r)) for r in rows}) == 1
+33                 if blocky and ok: ## [BRANCH]taken=[Y][/BRANCH]
+34                     raise ValueError(filldedent('\n                        Although this matrix is comprised of blocks,\n                        the blocks do not fill the matrix in a\n                        size-symmetric fashion. To create a full matrix\n                        from these arguments, pass them directly to\n                        Matrix.'))
+35                 raise ValueError(filldedent("\n                    When there are not the same number of rows in each\n                    row's matrices or there are not the same number of\n                    total columns in each row, the matrix is not a\n                    block matrix. If this matrix is known to consist of\n                    blocks fully filling a 2-D space then see\n                    Matrix.irregular."))
+36         mat = ImmutableDenseMatrix(rows, evaluate=False)
+37         obj = Basic.__new__(cls, mat)
+38         return obj
+39 
+[/ANSWER]

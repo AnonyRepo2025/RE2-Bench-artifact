@@ -1,0 +1,163 @@
+I'll trace through the execution of `_eval_real_imag` with the input `11*pi/6` and `real=True`.
+
+The expression `11*pi/6` is a `Mul` object. Its args would be `(11, pi, 1/6)` or similar, depending on how the multiplication is structured. Let me think about what the args are:
+- `11` is an Integer (extended_real=True, complex=True)
+- `pi` is a NumberSymbol (extended_real=True, complex=True, is_finite=True)
+- `1/6` is a Rational (extended_real=True, complex=True)
+
+Now let me trace through each iteration of the loop:
+
+**Iteration 1**: `t = 11` (Integer)
+- Line 27: `(t.is_complex or t.is_infinite) is False` → `(True or False) is False` → `True is False` → False. So the whole condition is False → **N** (branch not taken)
+- Line 29: `t.is_imaginary` → False → **N**
+- Line 31: `t.is_extended_real` → True → enter branch
+  - Line 32: `not zero` → `not False` → True → **Y**
+    - Line 33: `z = t.is_zero` → False
+    - Line 34: `not z and zero is False` → `True and True` → True → **Y**
+      - Line 35: `zero = z` → `zero = False` (stays False)
+
+**Iteration 2**: `t = pi` (NumberSymbol)
+- Line 27: `(t.is_complex or t.is_infinite) is False` → `(True or True) is False` → `True is False` → False → **N**
+- Line 29: `t.is_imaginary` → False → **N**
+- Line 31: `t.is_extended_real` → True → enter branch
+  - Line 32: `not zero` → `not False` → True → **Y**
+    - Line 33: `z = t.is_zero` → False
+    - Line 34: `not z and zero is False` → `True and True` → True → **Y**
+      - Line 35: `zero = z` → `zero = False` (stays False)
+
+**Iteration 3**: `t = 1/6` (Rational)
+- Line 27: `(t.is_complex or t.is_infinite) is False` → `(True or False) is False` → `True is False` → False → **N**
+- Line 29: `t.is_imaginary` → False → **N**
+- Line 31: `t.is_extended_real` → True → enter branch
+  - Line 32: `not zero` → `not False` → True → **Y**
+    - Line 33: `z = t.is_zero` → False
+    - Line 34: `not z and zero is False` → `True and True` → True → **Y**
+      - Line 35: `zero = z` → `zero = False` (stays False)
+
+After the loop ends:
+- Line 50: `t_not_re_im` is None → False, skip
+- Line 57: `zero is False` → True → return `real` = True
+
+So the branch outcomes in order:
+1. Line 27: N (iteration 1)
+2. Line 29: N (iteration 1, elif - since first condition was false, we check elif)
+3. Line 31: Y (iteration 1, elif - is_extended_real True)
+4. Line 32: Y (iteration 1)
+5. Line 34: Y (iteration 1)
+6. Line 27: N (iteration 2)
+7. Line 29: N (iteration 2)
+8. Line 31: Y (iteration 2)
+9. Line 32: Y (iteration 2)
+10. Line 34: Y (iteration 2)
+11. Line 27: N (iteration 3)
+12. Line 29: N (iteration 3)
+13. Line 31: Y (iteration 3)
+14. Line 32: Y (iteration 3)
+15. Line 34: Y (iteration 3)
+
+Wait, I need to be careful about which branches are "branch points" that get annotated. Each `if`/`elif`/`else` with a `[BRANCH]` marker is a separate branch point, and each time it's encountered during execution, we record Y or N.
+
+Let me recount - the branches are:
+- Line 27: `if (t.is_complex or t.is_infinite) is False and t.is_extended_real is False:`
+- Line 29: `elif t.is_imaginary:`
+- Line 32: `if not zero:` (inside line 31 elif)
+- Line 34: `if not z and zero is False:`
+- Line 41: `if t_not_re_im:` (inside line 40 elif)
+- Line 48: `else:` (for the line 27 if/elif chain)
+
+Let me re-trace:
+
+**Iteration 1** (t=11):
+- Line 27: condition False → N
+- Line 29: elif, is_imaginary False → N
+- Line 31: elif, is_extended_real True → enter
+  - Line 32: not zero = True → Y
+  - Line 34: True → Y
+
+**Iteration 2** (t=pi):
+- Line 27: False → N
+- Line 29: is_imaginary False → N
+- Line 31: is_extended_real True → enter
+  - Line 32: True → Y
+  - Line 34: True → Y
+
+**Iteration 3** (t=1/6):
+- Line 27: False → N
+- Line 29: is_imaginary False → N
+- Line 31: is_extended_real True → enter
+  - Line 32: True → Y
+  - Line 34: True → Y
+
+Line 41 and 48 are never reached because we always go into line 31's elif branch.
+
+So the annotations:
+- Line 27: ['N', 'N', 'N']
+- Line 29: ['N', 'N', 'N']
+- Line 32: ['Y', 'Y', 'Y']
+- Line 34: ['Y', 'Y', 'Y']
+- Line 41: [] (never reached)
+- Line 48: [] (never reached)
+
+[ANSWER]
+1 from typing import TYPE_CHECKING, ClassVar, overload, Literal
+2 from .operations import AssocOp, AssocOpDispatcher
+3 from .logic import fuzzy_not, _fuzzy_group
+4 from .expr import Expr
+5 from .kind import KindDispatcher
+6 
+7 class Mul(Expr, AssocOp):
+8     __slots__ = ()
+9     is_Mul = True
+10     _args_type = Expr
+11     _kind_dispatcher = KindDispatcher('Mul_kind_dispatcher', commutative=True)
+12     identity: ClassVar[Expr]
+13     if TYPE_CHECKING:
+14 
+15         def __new__(cls, *args: Expr | complex, evaluate: bool=True) -> Expr:
+16             ...
+17 
+18         @property
+19         def args(self) -> tuple[Expr, ...]:
+20             ...
+21     _eval_is_commutative = lambda self: _fuzzy_group((a.is_commutative for a in self.args))
+22 
+23     def _eval_real_imag(self, real):
+24         zero = False
+25         t_not_re_im = None
+26         for t in self.args:
+27             if (t.is_complex or t.is_infinite) is False and t.is_extended_real is False: ## [BRANCH]taken=['N','N','N'][/BRANCH]
+28                 return False
+29             elif t.is_imaginary: ## [BRANCH]taken=['N','N','N'][/BRANCH]
+30                 real = not real
+31             elif t.is_extended_real:
+32                 if not zero: ## [BRANCH]taken=['Y','Y','Y'][/BRANCH]
+33                     z = t.is_zero
+34                     if not z and zero is False: ## [BRANCH]taken=['Y','Y','Y'][/BRANCH]
+35                         zero = z
+36                     elif z:
+37                         if all((a.is_finite for a in self.args)):
+38                             return True
+39                         return
+40             elif t.is_extended_real is False:
+41                 if t_not_re_im: ## [BRANCH]taken=[][/BRANCH]
+42                     return
+43                 t_not_re_im = t
+44             elif t.is_imaginary is False:
+45                 if t_not_re_im:
+46                     return
+47                 t_not_re_im = t
+48             else: ## [BRANCH]taken=[][/BRANCH]
+49                 return
+50         if t_not_re_im:
+51             if t_not_re_im.is_extended_real is False:
+52                 if real:
+53                     return zero
+54             if t_not_re_im.is_imaginary is False:
+55                 if not real:
+56                     return zero
+57         elif zero is False:
+58             return real
+59         elif real:
+60             return real
+61 
+[/ANSWER]

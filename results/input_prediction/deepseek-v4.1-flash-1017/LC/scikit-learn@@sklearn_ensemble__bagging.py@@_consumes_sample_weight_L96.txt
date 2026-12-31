@@ -1,0 +1,57 @@
+We are given `_consumes_sample_weight(estimator)` returns `False`.  
+
+The function checks:
+- If `_routing_enabled()` is True → uses metadata routing to see if `sample_weight` is consumed in `fit`.
+- If `_routing_enabled()` is False → uses `has_fit_parameter(estimator, 'sample_weight')`.
+
+If the output is `False`, it means in whichever branch we are, the result is False.
+
+**Reasoning about which branch:**
+- If metadata routing is enabled (which by default it isn't unless configured), then `consumes('fit', ('sample_weight',))` must return an empty set (falsy).
+- If routing is disabled (default), then `has_fit_parameter(estimator, 'sample_weight')` must be False.
+
+**Simplest scenario:** routing disabled (default), estimator's `fit` does not have `sample_weight` in signature. For example, an estimator whose `fit` signature lacks `sample_weight`, such as `SVC()`? Wait, SVC's `fit` has `sample_weight`, so that would give True. Need one without it, e.g., `LinearRegression`? Actually LinearRegression.fit has sample_weight. `GaussianNB`? It doesn't have `sample_weight`. Or a dummy estimator with only `fit(self, X, y)` signature.  
+
+The simplest is: `estimator` is something that doesn't have `fit` OR doesn't accept `sample_weight` in `fit`. Example: `estimator = "not_an_estimator"` → `hasattr(estimator, "fit")` is False → returns False. That works for default routing disabled.  
+
+But could routing be enabled? Possibly, but defaults for `_routing_enabled()` are False unless explicitly enabled. The problem statement doesn't mention enabling routing, so probably default (False). Then the `estimator` just needs to not have `sample_weight` in `fit`.  
+
+But could they test the metadata routing path? Possibly but less likely unless they explicitly set config. I’ll assume default config (routing disabled). Then we need `has_fit_parameter(estimator, "sample_weight")` → False.
+
+That can be:
+- `estimator` has no `fit` method (like a string or simple object)
+- or `estimator.fit` signature doesn’t have `sample_weight`.
+
+Let's pick something like a simple object without `fit`: `object()` or `None`. But must be JSON-serializable for input. "None" is valid. However, calling `get_routing_for_object(estimator)` in routing enabled case would return `MetadataRequest(owner=None)`, whose `consumes('fit', ('sample_weight',))` would probably be empty, making it False even if routing enabled. Let's check: if routing enabled, `request_or_router.consumes('fit', ('sample_weight',))` → default MetadataRequest for method `fit` would have empty consumed params, so returns empty set → False.  
+
+So `estimator=None` works in both routing enabled and disabled:  
+- routing disabled: `has_fit_parameter(None, 'sample_weight')` → hasattr(None, "fit") is False → returns False.
+- routing enabled: `get_routing_for_object(None)` → MetadataRequest(owner=None) → consumes('fit', ...) → probably empty set → False.
+
+Thus `estimator` could be `null` (None).  
+
+But maybe they expect a real estimator like `DummyClassifier()`? That has `sample_weight`? Actually DummyClassifier.fit(X, y, sample_weight=None) — yes it has it. So to get False, need one without sample_weight. Example: `GaussianNB()` → fit(X, y) only? Check: GaussianNB.fit(X, y, sample_weight=None)? Actually GaussianNB.fit(X, y, sample_weight=None) — yes it does have it. Many classifiers have it. So maybe pick an estimator without it like `KMeans`? KMeans.fit(X, y=None, sample_weight=None) — has it. Try `Pipeline`? Not simple. Simpler is just `None` or `"not_an_estimator"`.  
+
+But wait, does `get_routing_for_object("not_an_estimator")` in routing enabled case raise? No, it returns MetadataRequest(owner=None). Then consumes('fit', ...) is fine. So `"not_an_estimator"` works for both branches.  
+
+Given output format expects `"estimator": XXX` in JSON, they might expect a simple string like "not_an_estimator" or null. Probably they'd use an actual estimator without `sample_weight` in fit, but the simplest correct answer is `null` or a string. Since the output is JSON, `null` is fine.
+
+But maybe the function is tested with `_routing_enabled()` False (default) and estimator is a dummy object without fit, e.g., `object()`. But JSON doesn't have object() — it has `{}` for dict, but that would fail hasattr? Actually a dict has no `fit`, so `hasattr({}, 'fit')` is False → returns False. So `{}` works! And in routing enabled case: `get_routing_for_object({})` → checks `hasattr({}, "get_metadata_routing")` → False, then `getattr({}, "_type", None)` → None → returns MetadataRequest(owner=None) → consumes → False. So `{}` works for both.
+
+Thus `estimator` could be `{}` (empty dict). That's valid JSON.
+
+I'll pick `{}` as the input for estimator.
+
+Final answer:
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "estimator": {}
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

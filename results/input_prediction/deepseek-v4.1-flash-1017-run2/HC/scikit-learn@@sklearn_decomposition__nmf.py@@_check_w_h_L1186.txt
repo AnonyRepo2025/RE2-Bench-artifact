@@ -1,0 +1,70 @@
+The output shows that both returned matrices W and H are 2×2 and filled with ones. This means the method returned W and H of shapes (2,2) each.
+
+Since `_check_w_h` returns (W, H), the shapes of the inputs must be consistent with the branch taken:
+
+- The `init == 'custom' and update_H` branch checks that H has shape `(self._n_components, n_features)` and W has shape `(n_samples, self._n_components)`.
+- The `not update_H` branch also checks H shape and may set W from scratch.
+- The else branch initializes W and H via `_initialize_nmf`.
+
+The output is all ones, dtype float.  
+`_initialize_nmf` with `init="nndsvda"` can give all-ones if X is all ones and rank-1. But here the output is 2×2 W and H both ones. That could happen if X is the 2×2 matrix of ones, and n_components = 2, init = 'nndsvda'. Let’s check:
+
+If X = np.ones((2,2)), then SVD gives singular values [2,0]. With n_components=2:
+- First component: W[:,0] = sqrt(2) * abs(U[:,0]) = sqrt(2) * [1/sqrt(2), 1/sqrt(2)] = [1,1]. H[0,:] = [1,1].
+- Second component: S[1]=0 → sigma=0 → W[:,1]=0, H[1,:]=0. After nndsvda fill with avg=1 → W[:,1]=[1,1], H[1,:]=[1,1].
+
+So W = [[1,1],[1,1]], H = [[1,1],[1,1]]. Exactly matches.
+
+So in this branch: init was not 'custom' (else it would check provided W/H, but output is from initialization). init = None maybe? If None and n_components <= min(n_samples,n_features) → init="nndsvda". n_components=2, min=2, so yes.
+
+So:
+- self.init = None (or 'nndsvda')
+- self._n_components = 2 (since n_components='auto' would be set to X.shape[1]=2 anyway)
+- X = np.ones((2,2))
+- W=None, H=None (since they'd be ignored anyway in else branch)
+- update_H=True (default in fit, and else branch triggers when update_H=True and init != 'custom')
+
+Check: In else branch, if W or H given → warns. But output has no warnings matter; structure has kwargs={} so W,H might be None.
+
+Also `self.solver` is accessed only in `not update_H` branch, so no constraint here. But structure wants solver value — can be "mu" or "cd", doesn't matter. I'll pick "cd" (default).
+
+`_beta_loss` — set during fit based on beta_loss string, but not relevant here.
+
+`n_features_in_` — set in fit before calling this, X has 2 features → 2.
+
+`shuffle` — only for solver='cd', default False.
+
+random_state, alpha_W, alpha_H, l1_ratio, verbose — defaults.
+
+So:
+
+[INPUT]
+```
+{
+    "self": {
+        "n_components": "auto",
+        "init": null,
+        "beta_loss": "frobenius",
+        "tol": 0.0001,
+        "max_iter": 200,
+        "random_state": null,
+        "alpha_W": 0.0,
+        "alpha_H": "same",
+        "l1_ratio": 0.0,
+        "verbose": 0,
+        "solver": "cd",
+        "shuffle": false,
+        "n_features_in_": 2,
+        "_n_components": 2,
+        "_beta_loss": "frobenius"
+    },
+    "args": {
+        "X": [[1.0, 1.0], [1.0, 1.0]],
+        "W": null,
+        "H": null,
+        "update_H": true
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

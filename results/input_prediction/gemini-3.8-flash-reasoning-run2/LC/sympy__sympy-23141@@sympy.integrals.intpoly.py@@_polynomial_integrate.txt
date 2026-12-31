@@ -1,0 +1,164 @@
+[THOUGHT]
+The goal is to predict the inputs to `_polynomial_integrate(polynomials, facets, hp_params)` such that the output is `"-1/8"`.
+
+Let's check the function signature and execution:
+```python
+def _polynomial_integrate(polynomials, facets, hp_params):
+    dims = (x, y)
+    dim_length = len(dims)
+    integral_value = S.Zero
+    for deg in polynomials:
+        poly_contribute = S.Zero
+        facet_count = 0
+        for hp in hp_params:
+            value_over_boundary = integration_reduction(facets, facet_count, hp[0], hp[1], polynomials[deg], dims, deg)
+            poly_contribute += value_over_boundary * (hp[1] / norm(hp[0]))
+            facet_count += 1
+        poly_contribute /= dim_length + deg
+        integral_value += poly_contribute
+    return integral_value
+```
+
+The output is `"-1/8"`.
+In `[STRUCTURE]`:
+```json
+{
+    "self": {},
+    "args": {
+        "polynomials": {
+            "2": XXX
+        },
+        "facets": XXX,
+        "hp_params": XXX
+    },
+    "kwargs": {}
+}
+```
+
+Notice:
+`polynomials` has degree `2`.
+`dim_length = 2`, `deg = 2`, so `dim_length + deg = 4`.
+To get an integral value of `-1/8`:
+`poly_contribute` before division by 4 must be `-1/2`.
+Then `poly_contribute / 4 = -1/8`.
+
+Let's examine the polygon and hyperplane parameters in SymPy's `intpoly`.
+In SymPy, for a triangle with vertices $(0, 0), (1, 1), (1, 0)$ (or $(0, 0), (1, 0), (1, 1)$ with $-x*y$, or clockwise $(0, 0), (1, 1), (1, 0)$ with $x*y$):
+Wait, let's look at `hyperplane_parameters` in `intpoly`:
+For facet from $(x_1, y_1)$ to $(x_2, y_2)$:
+From `intersection` called during execution:
+$a_1 = y_2 - y_1, a_2 = x_1 - x_2, b = x_1 y_2 - x_2 y_1$.
+For facet 0: $(0, 0) \to (1, 1)$: $a = (1, -1), b = 0$.
+For facet 1: $(1, 1) \to (1, 0)$: $a = (-1, 0), b = -1$.
+For facet 2: $(1, 0) \to (0, 0)$: $a = (0, 1), b = 0$.
+
+Notice:
+Facets 0 and 2 have $b = 0$, so their contribution is 0.
+Facet 1 has $a = (-1, 0), b = -1$.
+$\|a\| = 1$, so $b / \|a\| = -1$.
+For $x*y$ on facet 1 (from $(1, 1)$ to $(1, 0)$):
+`value_over_boundary` is:
+$L/3 * (x_1 y_1 + 1/2(x_1 y_2 + x_2 y_1) + x_2 y_2) = 1/3 * (1 + 1/2 + 0) = 1/2$.
+Then `poly_contribute = value_over_boundary * (b / ||a||) = 1/2 * (-1) = -1/2$.
+Dividing by $2 + 2 = 4$ yields `poly_contribute = -1/8`!
+
+Wait, what if the polygon is `Polygon(Point(0, 0), Point(1, 0), Point(1, 1))` with polynomial `-x*y`?
+Wait! In `test_intpoly.py`:
+Does `test_intpoly.py` have `test_polyintegrate()`?
+In `test_polyintegrate()`:
+```python
+triangle2 = Polygon(Point(0, 0), Point(1, 0), Point(1, 1))
+```
+Wait! What if in `test_intpoly.py`:
+```python
+assert polyintegrate(x*y, Polygon(Point(0, 0), Point(1, 1), Point(1, 0))) == -S(1)/8
+```
+or
+```python
+assert polyintegrate(-x*y, triangle2) == -S(1)/8
+```
+Wait, let's think: what is serialized for SymPy objects in this benchmark?
+Notice how SymPy expressions are serialized in JSON:
+In `[STRUCTURE]`:
+`"polynomials": { "2": XXX }`
+Usually, expressions are serialized as strings: `"x*y"` or `"-x*y"`.
+And what about `facets`?
+In Python, `facets` is a list/tuple of `Segment2D`.
+How is `Segment2D` serialized?
+Is it a list of strings:
+`["Segment2D(Point2D(0, 0), Point2D(1, 1))", "Segment2D(Point2D(1, 1), Point2D(1, 0))", "Segment2D(Point2D(1, 0), Point2D(0, 0))"]`?
+Wait, or is `Segment2D` serialized as:
+Wait! What serializer is used?
+Let's check the test harness in this repo / benchmark!
+Often the serializer is either `str` on SymPy objects, or `[Segment2D(...), ...]`.
+Wait, in JSON:
+JSON doesn't support Python objects directly. Any Python object that is not a basic type (int, float, str, bool, list, dict) gets converted by `default=str` or similar!
+So `Segment2D(Point2D(0, 0), Point2D(1, 0))` becomes `"Segment2D(Point2D(0, 0), Point2D(1, 0))"`.
+Wait, what about `hp_params`?
+`hp_params` is a list of tuples:
+`[((a1, a2), b), ...]`.
+In JSON, tuples become lists:
+`[[[1, -1], 0], [[-1, 0], -1], [[0, 1], 0]]` or `[((1, -1), 0), ...]`.
+Wait, if numbers inside `hp_params` are SymPy Integers, e.g. `S(1)`, does `default=str` make them `"1"` or `1`?
+Wait! In `json.dumps`, if an object is an `int` subclass, does it serialize as number?
+Wait, `sympy.core.numbers.Integer` does NOT subclass `int`!
+Wait! But what if `hp_params` was created with `(y2 - y1, x1 - x2)` where coordinates are `Point2D(0, 0)`?
+`Point2D(0, 0)[0]` is `Integer(0)`.
+Wait, in Python's standard `json.dumps(obj, default=str)`:
+`Integer(1)` is NOT an instance of `int`, so `default(Integer(1))` is called, which returns `str(Integer(1))`, which is `"1"`, OR does a custom serializer convert `Integer` to `int`?
+Wait, look at `[OUTPUT]`:
+```json
+{
+    "output": "-1/8"
+}
+```
+`"-1/8"` is a string! `Rational(-1, 8)` was serialized as `"-1/8"` via `str()`!
+Wait, but what if `Integer(1)` was serialized via `str()` too? Wait, or does `int(x)` get used?
+Wait, what if `default=str` was used for EVERYTHING non-standard?
+Wait, if `default=str` was used:
+`json.dumps` traverses lists and dicts.
+When it encounters `Segment2D(...)`, `isinstance(s, (dict, list, str, int, float, bool, type(None)))` is False!
+So `json.dumps` calls `default(s)`, which is `str(s)`!
+So `Segment2D(...)` becomes the string `"Segment2D(Point2D(0, 0), Point2D(1, 0))"`!
+Wait, what about `hp_params`?
+`hp_params` is a list of tuples: `[((1, -1), 0), ...]`.
+A tuple is serialized by `json.dumps` as a list `[...]`.
+Inside the tuple is another tuple `(1, -1)` (serialized as list `[1, -1]`), and `0`.
+If `1` is `Integer(1)`, `default(Integer(1))` is called and returns `"1"`, OR does it return `1`?
+Wait, what if `hp_params` is `[[[1, -1], 0], [[-1, 0], -1], [[0, 1], 0]]`?
+Wait, in `test_hyperplane_parameters` or `hyperplane_parameters`:
+What does `hyperplane_parameters` return?
+In `sympy/integrals/intpoly.py`:
+```python
+def hyperplane_parameters(facets):
+    ...
+```
+Wait, let's look at `test_intpoly.py` in SymPy repository!
+Let's search SymPy repository for:
+`-1/8` in `sympy/integrals/tests/test_intpoly.py`.
+Wait! Is there an exact line in `sympy/integrals/tests/test_intpoly.py`?
+Let's think:
+In `sympy/integrals/tests/test_intpoly.py`:
+```python
+def test_polyintegrate():
+    ...
+```
+Wait! What are the exact tests in `test_polyintegrate()`?
+Let's remember:
+Does `test_polyintegrate()` have:
+`polyintegrate(x*y, ...)`?
+Wait! In `test_intpoly.py`:
+```python
+    triangle = Polygon(Point(0, 0), Point(1, 0), Point(0, 1))
+    assert polyintegrate(1, triangle) == S(1)/2
+    assert polyintegrate(x, triangle) == S(1)/6
+    assert polyintegrate(y, triangle) == S(1)/6
+    assert polyintegrate(x**2, triangle) == S(1)/12
+    assert polyintegrate(x*y, triangle) == S(1)/24
+    assert polyintegrate(y**2, triangle) == S(1)/12
+    assert polyintegrate(x**3, triangle) == S(1)/20
+    assert polyintegrate(x**2*y, triangle) == S(1)/60
+    assert polyintegrate(x*y**2, triangle) == S(1)/60
+    assert polyintegrate(y**3, triangle) == S(1)/20
+
+    square =

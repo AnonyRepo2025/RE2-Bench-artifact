@@ -1,0 +1,93 @@
+Let's reason this through step by step.
+
+We are told the output is:
+
+```
+{'fit': {'sample_weight': True, 'metadata': True}, 
+ 'transform': {'sample_weight': True, 'metadata': True}, 
+ 'inverse_transform': {'sample_weight': None, 'metadata': None}}
+```
+
+The `get_metadata_routing` method just calls `_get_metadata_request`.  
+In `_get_metadata_request`, if `_metadata_request` exists, it wraps it via `get_routing_for_object`. Otherwise, it builds a `MetadataRequest` from class-level definitions.
+
+---
+
+The output structure contains entries for `fit`, `transform`, and `inverse_transform` — this matches `SIMPLE_METHODS`.  
+The values for `fit` and `transform` are `{'sample_weight': True, 'metadata': True}`. That suggests their requests have `sample_weight` mapped to `True` (meaning required) and `metadata` mapped to `True`.  
+The `inverse_transform` method’s values are `None`, meaning it has no request for those parameters.
+
+---
+
+If `_metadata_request` is already set, that exact `MetadataRequest` gets used. The object would need to contain exactly the given method requests.  
+But if `_metadata_request` is not present, the class-level definitions determine the results.
+
+The class-level definitions come from attributes like `__metadata_request__fit = {'sample_weight': True, 'metadata': True}` etc. However, we only see the output — so the easiest fit is if `_metadata_request` was already built previously with that structure.
+
+That suggests `self._metadata_request` already contains a `MetadataRequest` with:
+
+- `fit`: MethodMetadataRequest with requests={'sample_weight': True, 'metadata': True}
+- `transform`: MethodMetadataRequest with requests={'sample_weight': True, 'metadata': True}
+- `inverse_transform`: MethodMetadataRequest with requests={'sample_weight': None, 'metadata': None}
+
+`inverse_transform` having `None` values means they are "unset" (not requested). But wait — in the default case, `_get_class_level_metadata_request_values` would return {} if no class-level definition exists. That would give an empty dict, not `{'sample_weight': None, 'metadata': None}`. But here, inverse_transform explicitly has `None` for both — meaning the class defined them but set them to None (meaning "not requested").
+
+Also `fit` has 'sample_weight': True → meaning required. `transform` also True.
+
+So class-level metadata requests probably were:
+
+```
+__metadata_request__fit = {'sample_weight': True, 'metadata': True}
+__metadata_request__transform = {'sample_weight': True, 'metadata': True}
+__metadata_request__inverse_transform = {'sample_weight': None, 'metadata': None}
+```
+
+---
+
+Since the output matches exactly, we can set `_metadata_request` to None to force rebuilding from class-level definitions. But the `self` in the structure has fields `registry` and `_metadata_request`. The `registry` isn't relevant here—it's probably absent.
+
+If `_metadata_request` is set to None, `hasattr(self, '_metadata_request')` is still True but `_metadata_request` is None — `get_routing_for_object(None)` would likely return a new empty MetadataRequest? That wouldn't match.  
+
+So `_metadata_request` must be an actual MetadataRequest object with those exact values, because `_get_metadata_request` will return `get_routing_for_object(self._metadata_request)` — essentially a copy of it.
+
+Thus, to match the output exactly without knowing the class definitions, the simplest scenario is:
+
+- `self._metadata_request` is a `MetadataRequest` object pre-populated with exactly the output structure.
+
+And `registry` would be absent or irrelevant, so we can set it to `null` or omit? The structure requires `"registry": XXX` so probably `null`.
+
+---
+
+Final input prediction:
+
+```
+{
+    "self": {
+        "registry": null,
+        "_metadata_request": {
+            "fit": {"sample_weight": true, "metadata": true},
+            "transform": {"sample_weight": true, "metadata": true},
+            "inverse_transform": {"sample_weight": null, "metadata": null}
+        }
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+
+[INPUT]
+```
+{
+    "self": {
+        "registry": null,
+        "_metadata_request": {
+            "fit": {"sample_weight": true, "metadata": true},
+            "transform": {"sample_weight": true, "metadata": true},
+            "inverse_transform": {"sample_weight": null, "metadata": null}
+        }
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]

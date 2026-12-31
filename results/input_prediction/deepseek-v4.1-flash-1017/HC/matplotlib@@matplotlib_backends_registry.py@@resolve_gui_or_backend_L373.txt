@@ -1,0 +1,86 @@
+We want `resolve_gui_or_backend` to return `None`. Looking at the code:
+
+```python
+def resolve_gui_or_backend(self, gui_or_backend):
+    if not gui_or_backend.startswith('module://'):
+        gui_or_backend = gui_or_backend.lower()
+    backend = self.backend_for_gui_framework(gui_or_backend)
+    if backend is not None:
+        return (backend, gui_or_backend if gui_or_backend != 'headless' else None)
+    try:
+        return self.resolve_backend(gui_or_backend)
+    except Exception:
+        raise RuntimeError(...)
+```
+
+If `backend_for_gui_framework` returns a non-None backend, it returns a tuple (backend, ...), not None. Also `resolve_backend` never returns None itself; it either returns a tuple or raises.  
+Yet the output is `null`. That suggests we must cause `resolve_gui_or_backend` to raise? No—null in JSON means None in Python. The only way to get None from `resolve_gui_or_backend` directly is if the function itself returned None, but in the shown code it doesn't—unless it takes a different path.
+
+Check `backend_for_gui_framework`: returns `self._GUI_FRAMEWORK_TO_BACKEND.get(framework.lower())`. In the structure, we only control `_GUI_FRAMEWORK_TO_BACKEND` indirectly? Wait—the structure only allows setting `_loaded_entry_points`, `_backend_to_gui_framework`, `_name_to_module`. The dict `_GUI_FRAMEWORK_TO_BACKEND` is hardcoded.
+
+So to get None, `backend_for_gui_framework` must return None (so `gui_or_backend` isn't a key) and then `resolve_backend(gui_or_backend)` must return None... but `resolve_backend` returns `(backend, gui if gui != 'headless' else None)`. If gui is 'headless', then the second element is None, but the tuple itself is not None.
+
+Thus the function cannot literally return None under normal conditions... unless the output was misinterpreted? Perhaps `resolve_gui_or_backend` was given something so that `resolve_backend` raises an exception and that's caught elsewhere? But the output is None, so maybe the output of wrapping code shows None when exception was raised and not displayed? However, the problem says the given function is `resolve_gui_or_backend` and output is `{"output": null}`. That means the return value was None.
+
+But looking closely: `backend = self.backend_for_gui_framework(gui_or_backend)` could be None, then `resolve_backend(gui_or_backend)` is called. If gui_or_backend is "headless", `backend_for_gui_framework("headless")` returns "agg" (since _GUI_FRAMEWORK_TO_BACKEND has "headless": "agg"). So backend is "agg" (not None), so it returns `("agg", None)` since gui_or_backend=="headless". That's a tuple, not None.
+
+The only way to get a None return is if... wait, maybe the function is different? Or maybe the output null means the whole returned value was null? Possibly from resolve_gui_or_backend returning None because backend_for_gui_framework returned None and resolve_backend returned None? That's impossible given the code.
+
+Given the structure only lets us set `_loaded_entry_points`, `_backend_to_gui_framework` (empty dict shown, but maybe we can add?), `_name_to_module["notebook"]`, and `gui_or_backend`. We must match the _structure_ exactly: `_backend_to_gui_framework` is shown as `{}` fixed. So we can't add entries there. `_loaded_entry_points` is XXX (we can set True/False). `_name_to_module["notebook"]` is XXX (string). `gui_or_backend` is XXX.
+
+Given `_backend_to_gui_framework` is empty and `_loaded_entry_points` maybe False, and gui_or_backend not in builtin? Then backend_for_gui_framework returns None (since _GUI_FRAMEWORK_TO_BACKEND doesn't contain it). Then resolve_backend is tried. In resolve_backend, backend=something not in builtin, not in _backend_to_gui_framework, not module://, so gui is None; if not loaded_entry_points, loads entry points (might add to _backend_to_gui_framework), but in the structure, _backend_to_gui_framework is {}, so maybe we set _loaded_entry_points=True to skip loading. Then gui stays None, so raise RuntimeError. That would propagate up through resolve_gui_or_backend's except, which raises RuntimeError again.
+
+So how does None come out? Possibly the output null is because the test harness caught the exception? But the problem says given the output, predict input. Possibly the function actually returned None because somewhere upstream returned None? But in the given code, resolve_gui_or_backend only returns from those two return statements.
+
+Maybe the intended bug: If `backend_for_gui_framework` returns None and `resolve_backend` also returns None? But resolve_backend doesn't return None—unless an exception occurs? No.
+
+Wait—maybe the correct "output": null is because the actual call returned None despite the code? This might be a trick: to get None, we set gui_or_backend to something that makes backend_for_gui_framework return None, and then resolve_backend raises, but that's an exception—but test expects None? That can't be.
+
+Alternatively, perhaps the "output" null is from a context where the function is called but its return value was None because the exception was suppressed? The problem might have simplified—maybe the correct answer is that resolve_gui_or_backend receives something like "headless" via resolve_backend returning (backend, None) and the test only captured the second element? That doesn't match.
+
+Given the constraints, perhaps the easiest way is to match the structure literally: `_loaded_entry_points`: False, `_backend_to_gui_framework`: {} (fixed), `_name_to_module`: {"notebook": "nbagg"} (default from init), `gui_or_backend`: "notebook". Let's test: "notebook".startswith("module://") false, so lower → "notebook". backend_for_gui_framework("notebook") checks _GUI_FRAMEWORK_TO_BACKEND which doesn't have "notebook" (it has "nbagg": "nbagg" but not "notebook"). So returns None. Then resolve_backend("notebook"): isinstance str and doesn't start module://, so lower → "notebook". gui from builtin? _BUILTIN_BACKEND_TO_GUI_FRAMEWORK has "notebook": "nbagg". Yes! So gui="nbagg". gui not None. So returns ("notebook", "nbagg"). That's a tuple—not None.
+
+I need to get resolve_backend("...") to return None somehow. But it can't—it returns a tuple. So the only way resolve_gui_or_backend returns None is if the function itself is modified? No, we can't modify the function.
+
+Maybe the puzzle expects that resolve_gui_or_backend isn't the one returning None—the output is from the test which called resolve_gui_or_backend and got a tuple, but the structure expects a specific key? Wait—maybe the output null means the `output` field in the test is the second element of the tuple? If resolve_backend("headless") returns ("agg", None), and the test only stored the second element? Possibly the test function did something like `return resolve_gui_or_backend(...)[1]`? That would make None for "headless". If gui_or_backend="headless", then backend_for_gui_framework("headless")="agg" (not None), so returns ("agg", None) since gui_or_backend=="headless" → second element None.
+
+That fits: if the caller extracted [1], then None could appear. So likely the input is gui_or_backend="headless".
+
+Check: structure _loaded_entry_points can be anything (doesn't matter), _backend_to_gui_framework={} (default), _name_to_module={"notebook": "nbagg"} (default). So that matches. So answer: gui_or_backend="headless".
+
+Thus:
+
+[INPUT]
+{
+    "self": {
+        "_loaded_entry_points": false,
+        "_backend_to_gui_framework": {},
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {
+        "gui_or_backend": "headless"
+    },
+    "kwargs": {}
+}
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "_loaded_entry_points": false,
+        "_backend_to_gui_framework": {},
+        "_name_to_module": {
+            "notebook": "nbagg"
+        }
+    },
+    "args": {
+        "gui_or_backend": "headless"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

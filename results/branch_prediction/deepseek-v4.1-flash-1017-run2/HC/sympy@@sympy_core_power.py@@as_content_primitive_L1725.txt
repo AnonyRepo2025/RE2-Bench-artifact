@@ -1,0 +1,122 @@
+To determine branch outcomes, we need to know what `sqrt(2)` looks like in SymPy's internal representation.
+
+`sqrt(2)` is `Pow(2, 1/2)`.  
+In SymPy, Integer(2) as base, Rational(1,2) as exponent.
+
+### Step 1: Call `as_content_primitive(radical=False, clear=False)` on `Pow(2, 1/2)`
+
+First line: `b, e = self.as_base_exp()`  
+- Calls `as_base_exp` on `Pow(2, 1/2)`.
+
+#### Inside `as_base_exp`:
+- `b = Integer(2)`, `e = Rational(1,2)`
+- Condition: `b.is_Rational and b.p == 1 and (b.q != 1)`  
+  - `b` is Integer(2): `b.is_Rational` → True  
+  - `b.p` is numerator: 2 → not equal to 1 → False  
+  - Short circuit → condition False  
+  - Branch at line 19: taken = **N**
+
+Back in `as_content_primitive`:
+- `b = Integer(2)`, `e = Rational(1,2)`
+
+Line 25: `b = _keep_coeff(*b.as_content_primitive(radical=radical, clear=clear))`  
+- `Integer(2).as_content_primitive()` → returns `(S(2), S.One)` probably → coefficient 2, primitive part 1? Actually for Integer n, it's (n, 1) or maybe 2 → Returns (2, 1), so _keep_coeff(2, 1) → `Integer(2)`.
+
+Line 26: `ce, pe = e.as_content_primitive(radical=False, clear=False)`  
+- `e = Rational(1,2)`  
+- `as_content_primitive()` for Rational probably gives (Rational(1,2), S.One) or maybe itself, but let's check: In SymPy, `Rational(1,2).as_content_primitive()` → Rational numbers: content is the rational number, primitive part is 1. But let's assume ce = 1/2, pe = 1.
+
+Now: `b.is_Rational` → b is Integer(2) → True  
+Line 28: `h, t = pe.as_coeff_Add()`  
+pe = 1 (Integer(1)) → `as_coeff_Add()` → (1, 0) or maybe (0, 1)? Actually Integer(1).as_coeff_Add() → (1, 0). So h=1, t=0.
+
+Line 29: `if h.is_Rational and b != S.Zero:`  
+- h = 1 is Rational → True  
+- b = 2 ≠ 0 → True  
+→ taken = **Y**
+
+Line 30: `ceh = ce * h` → ce=1/2, h=1 → ceh = 1/2
+
+Line 31: `c = self.func(b, ceh)` → Pow(2, 1/2) = sqrt(2)
+
+Line 32: `r = S.Zero`
+
+Line 33: `if not c.is_Rational:` → c is sqrt(2), not rational → `not False`? Wait: c.is_Rational is False for sqrt(2). So not c.is_Rational is True. Branch taken = **Y**
+
+Line 34: `iceh, r = divmod(ceh.p, ceh.q)`  
+ceh=1/2 → p=1, q=2 → divmod(1, 2) = (0, 1) → iceh=0, r=1
+
+Line 35: `c = self.func(b, iceh)` → Pow(2, 0) = 1
+
+Line 36: return (c, self.func(b, _keep_coeff(ce, t + r / ce / ceh.q)))  
+- c=1
+- t=0, r=1, ce=1/2, ceh.q=2  
+- r / ce / ceh.q = 1 / (1/2) / 2 = 1 * 2 / 2 = 1
+- t + 1 = 1
+- _keep_coeff(ce, 1) = ce=1/2
+- self.func(b, 1/2) = Pow(2, 1/2) = sqrt(2)
+- Return (1, sqrt(2))
+
+That's the final return from that path.
+
+So branch encounters in order:
+
+1. Line 19 in `as_base_exp` when called from line 24: condition False → **N**
+2. Line 29 in `as_content_primitive`: True → **Y**
+3. Line 33: True → **Y**
+
+But wait—did line 19 get called only once? Yes, from `as_base_exp()` at line 24.
+
+So outcomes: ['N', 'Y', 'Y']
+
+Let's double-check: Any loop? No. Branches at lines 19, 29, 33. Yes.
+
+Final answer:
+
+[ANSWER]
+1 from typing import Callable, TYPE_CHECKING
+2 from .singleton import S
+3 from .expr import Expr
+4 from .numbers import Integer, Rational
+5 from .mul import Mul, _keep_coeff
+6 from sympy.functions.elementary.complexes import conjugate as c
+7 
+8 class Pow(Expr):
+9     is_Pow = True
+10     __slots__ = ('is_commutative',)
+11     if TYPE_CHECKING:
+12 
+13         @property
+14         def args(self) -> tuple[Expr, Expr]:
+15             ...
+16 
+17     def as_base_exp(self):
+18         b, e = self.args
+19         if b.is_Rational and b.p == 1 and (b.q != 1): ## [BRANCH]taken=['N'][/BRANCH]
+20             return (Integer(b.q), -e)
+21         return (b, e)
+22 
+23     def as_content_primitive(self, radical=False, clear=True):
+24         b, e = self.as_base_exp()
+25         b = _keep_coeff(*b.as_content_primitive(radical=radical, clear=clear))
+26         ce, pe = e.as_content_primitive(radical=radical, clear=clear)
+27         if b.is_Rational:
+28             h, t = pe.as_coeff_Add()
+29             if h.is_Rational and b != S.Zero: ## [BRANCH]taken=['Y'][/BRANCH]
+30                 ceh = ce * h
+31                 c = self.func(b, ceh)
+32                 r = S.Zero
+33                 if not c.is_Rational: ## [BRANCH]taken=['Y'][/BRANCH]
+34                     iceh, r = divmod(ceh.p, ceh.q)
+35                     c = self.func(b, iceh)
+36                 return (c, self.func(b, _keep_coeff(ce, t + r / ce / ceh.q)))
+37         e = _keep_coeff(ce, pe)
+38         if e.is_Rational and b.is_Mul:
+39             h, t = b.as_content_primitive(radical=radical, clear=clear)
+40             c, m = self.func(h, e).as_coeff_Mul()
+41             m, me = m.as_base_exp()
+42             if m is S.One or me == e:
+43                 return (c, self.func(_keep_coeff(m, t), e))
+44         return (S.One, self.func(b, e))
+45
+[/ANSWER]

@@ -1,0 +1,102 @@
+[THOUGHT]
+We need to trace `_eval_pos_neg` on the Mul object `-phi`.  
+In SymPy, `phi` is the golden ratio, a positive irrational number, so `-phi` is extended negative.
+
+The method iterates over `self.args`. For `-phi`, this Mul has args `(-1, phi)` typically (since Mul stores coefficient first). Let's walk through each arg:
+
+Arg 1: `-1`
+- `is_extended_positive`? No, it's negative → N for branch at line 28.
+- `is_extended_negative`? Yes (-1 < 0) → Y for branch at line 30.
+  - sign = -sign → sign becomes -1.
+  - Continue loop (since this elif matched).
+
+Arg 2: `phi`
+- `is_extended_positive`? Yes (phi > 0) → Y for branch at line 28. Continue.
+
+Loop ends.  
+Now check line 52: sign == 1? No (sign is -1) → skip.  
+Line 54: sign < 0? Yes → return False.
+
+So the branches encountered in order:
+- Line 28: N (for -1), Y (for phi)
+- Line 30: Y (for -1), not evaluated for phi because line 28 matched first for phi.
+- Line 32, 36, 39, 41, 46: Not reached for either arg (since for -1 we stop at 30, for phi we stop at 28). So they are never encountered? Wait—they are part of an if/elif chain. For each arg, only one branch's condition is evaluated until one matches. For arg -1: line 28 evaluated (N), line 30 evaluated (Y) → match, so rest of elif chain skipped. For arg phi: line 28 evaluated (Y) → match, rest skipped. So lines 32,36,39,41,46 are never evaluated at all. That means they get no entries in the taken list? But the instruction says "For each time that branch point is encountered during execution". If never encountered, they get no entry, so the taken list for those branches would be empty []. However, the example shows branches get a list with entries only for times encountered. But here they are never encountered. The problem expects replacing ?? with a list. For branches never encountered, should we put empty list []? The example had only two branch points both encountered once each.
+
+Let's check the code: the branch markers are on lines 28,30,32,36,39,41,46. Each is a condition in the elif chain. During execution, for each arg, we evaluate conditions sequentially until one is True. For arg -1: eval line28 (False), line30 (True) → stop. For arg phi: eval line28 (True) → stop. So lines 32,36,39,41,46 are never evaluated. So their taken lists should be empty [].
+
+But maybe the expectation is that we record 'N' for conditions evaluated and found false, and 'Y' for conditions evaluated and found true, and for conditions never evaluated, we don't add anything (so empty list). The problem says "Append 'Y' if that branch is taken. Append 'N' if that branch is not taken." It implies that for each time the branch point is encountered (i.e., the condition is evaluated), we append Y or N. If never encountered, list is empty.
+
+So final:
+- Line 28: ['N', 'Y'] (evaluated twice: first arg false, second arg true)
+- Line 30: ['Y'] (evaluated once for first arg, true; not evaluated for second arg)
+- Line 32: [] (never evaluated)
+- Line 36: []
+- Line 39: []
+- Line 41: []
+- Line 46: []
+
+Double-check: Could `self.args` for `-phi` be just `(-phi,)`? No, Mul.args typically separates numeric coefficient. In SymPy, `(-phi).args` gives `(-1, phi)`. Let's confirm: phi is `GoldenRatio`, which is positive. So yes.
+
+Also note: line 52 condition `if sign == 1 and saw_NON is False and (saw_NOT is False):` is not a branch marker, so we ignore.
+
+Thus answer accordingly.
+[/THOUGHT]
+
+[ANSWER]
+1 from typing import TYPE_CHECKING, ClassVar, overload, Literal
+2 from .operations import AssocOp, AssocOpDispatcher
+3 from .logic import fuzzy_not, _fuzzy_group
+4 from .expr import Expr
+5 from .kind import KindDispatcher
+6 from sympy.functions.elementary.complexes import sign
+7 from sympy.functions.elementary.complexes import sign
+8 
+9 class Mul(Expr, AssocOp):
+10     __slots__ = ()
+11     is_Mul = True
+12     _args_type = Expr
+13     _kind_dispatcher = KindDispatcher('Mul_kind_dispatcher', commutative=True)
+14     identity: ClassVar[Expr]
+15     if TYPE_CHECKING:
+16 
+17         def __new__(cls, *args: Expr | complex, evaluate: bool=True) -> Expr:
+18             ...
+19 
+20         @property
+21         def args(self) -> tuple[Expr, ...]:
+22             ...
+23     _eval_is_commutative = lambda self: _fuzzy_group((a.is_commutative for a in self.args))
+24 
+25     def _eval_pos_neg(self, sign):
+26         saw_NON = saw_NOT = False
+27         for t in self.args:
+28             if t.is_extended_positive: ## [BRANCH]taken=['N', 'Y'][/BRANCH]
+29                 continue
+30             elif t.is_extended_negative: ## [BRANCH]taken=['Y'][/BRANCH]
+31                 sign = -sign
+32             elif t.is_zero: ## [BRANCH]taken=[][/BRANCH]
+33                 if all((a.is_finite for a in self.args)):
+34                     return False
+35                 return
+36             elif t.is_extended_nonpositive: ## [BRANCH]taken=[][/BRANCH]
+37                 sign = -sign
+38                 saw_NON = True
+39             elif t.is_extended_nonnegative: ## [BRANCH]taken=[][/BRANCH]
+40                 saw_NON = True
+41             elif t.is_positive is False: ## [BRANCH]taken=[][/BRANCH]
+42                 sign = -sign
+43                 if saw_NOT:
+44                     return
+45                 saw_NOT = True
+46             elif t.is_negative is False: ## [BRANCH]taken=[][/BRANCH]
+47                 if saw_NOT:
+48                     return
+49                 saw_NOT = True
+50             else:
+51                 return
+52         if sign == 1 and saw_NON is False and (saw_NOT is False):
+53             return True
+54         if sign < 0:
+55             return False
+56 
+[/ANSWER]

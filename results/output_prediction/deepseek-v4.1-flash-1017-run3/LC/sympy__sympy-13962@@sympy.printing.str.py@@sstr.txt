@@ -1,0 +1,62 @@
+We need to simulate `sstr(expr, **settings)`.
+
+- `sstr` creates `StrPrinter(settings)` and calls `doprint(expr)`.
+- The `expr` looks like a `Permutation` with `_size=6` and `_array_form=None`? Wait, that would be empty array form? In SymPy, a permutation with `_array_form=None` doesn't make sense, but maybe in this JSON it's representing a permutation of size 6 with default array form `[0,1,2,3,4,5]`? Actually `_array_form` being null probably means no explicit array form given; the `Permutation` constructor when given only `size=6` makes identity permutation `[0,1,2,3,4,5]`.
+
+But we need to see how `StrPrinter._print_Permutation` works:
+
+```python
+def _print_Permutation(self, expr):
+    from sympy.combinatorics.permutations import Permutation, Cycle
+    if Permutation.print_cyclic:
+        ...
+    else:
+        s = expr.support()
+        if not s:
+            if expr.size < 5:
+                return 'Permutation(%s)' % str(expr.array_form)
+            return 'Permutation([], size=%s)' % expr.size
+        ...
+```
+
+The permutation here: size=6, `_array_form=None`. But we can infer that if `_array_form` is null, it's not initialized? Or maybe it's identity? But if `_array_form=None` in the JSON, maybe when printed, `expr.array_form` will fail? But the function calls `expr.support()`:
+
+```python
+def support(self):
+    a = self.array_form
+    return [i for i, e in enumerate(a) if a[i] != i]
+```
+
+`array_form` returns `self._array_form[:]` - if `_array_form` is None, that will raise TypeError. So maybe in this context, the permutation actually has `_array_form` as a list but the JSON gave null? Maybe the JSON represents `Permutation([], size=6)` which is identity permutation: `_array_form=[0,1,2,3,4,5]`. But JSON says `_array_form: null`. Hmm.
+
+Wait, maybe `_array_form: null` means it's not stored; but SymPy's Permutation always has an array form. Possibly the input is actually `Permutation([], size=6)` where `_array_form` would be `[0,1,2,3,4,5]`. But the JSON shows null? Maybe the JSON is abstracting and null means identity? But let's check: If `_array_form` is None, `support()` would error. But maybe the code path never calls support if size <5? But here size=6 so it calls support. That would crash. So perhaps `_array_form` is actually `[0,1,2,3,4,5]` but the JSON shows null to mean it's identity permutation? Or maybe it's `Permutation(5)` which is a single cycle? That would have array form `[1,2,3,4,5,0]`. But that doesn't match `_size=6` and `_array_form=None`? Actually `Permutation(5)` creates a cyclic permutation (0 1 2 3 4 5)? Wait no: `Permutation(5)` means a permutation of size 6 with array form [1,2,3,4,5,0]. That would have `_array_form` not null.
+
+Maybe the input is `Permutation([], size=6)`. That gives identity. In SymPy: `Permutation([], size=6)` -> `_array_form = [0,1,2,3,4,5]`. But the JSON shows null. Perhaps null means it's empty list? But `Permutation([], size=6)` internally sets array_form to [0,1,2,3,4,5]. So `_array_form` should be that list, not null.
+
+Maybe the input is a `Permutation` object where `_array_form` is actually `None` because it's a lazy representation? Not likely.
+
+Given the example earlier, the JSON input for `Permutation` had `_array_form: null, _size: 6`. In SymPy, if you do `Permutation(size=6)`, you get identity permutation with `_array_form=[0,1,2,3,4,5]`. But the JSON shows null. Possibly the JSON is a simplified representation and null means "not set" but in reality it's identity. Let's assume it's identity permutation.
+
+Check `_print_Permutation`: support() returns [] for identity. Then `if not s:` is True. Then `if expr.size < 5:` -> size=6, so False. So returns `'Permutation([], size=%s)' % expr.size` -> `'Permutation([], size=6)'`.
+
+Thus output string is `"Permutation([], size=6)"`.
+
+But wait: `sstr` calls `StrPrinter(settings)` with settings from kwargs: `{"order": null}`. But `StrPrinter` default settings might not include 'order'? Actually StrPrinter has `_default_settings` with 'order'? Let's check: In StrPrinter, `_default_settings` includes 'order'? Possibly not. But the `Printer.__init__` checks if settings has unknown keys. If 'order' is not in `_default_settings`, it raises TypeError. But the example might have 'order' in default settings? Actually StrPrinter inherits from Printer. Printer's `_default_settings` is empty? Actually Printer has `_default_settings = {}`? Not sure. But StrPrinter has `_default_settings` defined in its class: includes 'order'? Looking at SymPy source: `StrPrinter._default_settings = {'order': None, 'full_prec': 'auto', 'sympy_integers': False, ...}`. So 'order' is a valid setting. So no error.
+
+Thus `sstr` returns the string representation of the permutation: `"Permutation([], size=6)"`.
+
+But wait: the function `_print_Permutation` uses `Permutation.print_cyclic` global flag. Default is False. So it uses the else branch.
+
+Thus output: `"Permutation([], size=6)"`.
+
+But we need to confirm the exact string: The code: `return 'Permutation([], size=%s)' % expr.size` -> `'Permutation([], size=6)'`.
+
+Thus final output.
+
+[OUTPUT]
+```
+{
+    "output": "Permutation([], size=6)"
+}
+```
+[/OUTPUT]

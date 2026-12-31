@@ -1,0 +1,196 @@
+thought
+The benchmark harness has a schema for each class!
+For `TensExpr` (or `PartialDerivative`), the schema defines:
+`_indices`: XXX,
+`_free`: XXX,
+`_dum`: XXX!
+When serializing an instance of `TensExpr`:
+It reads `getattr(obj, '_indices')`, `getattr(obj, '_free')`, `getattr(obj, '_dum')`!
+And on `self` (the input), `getattr(self, '_indices')` was `None` (JSON `null`)!
+`getattr(self, '_free')` was `None` (JSON `null`)!
+`getattr(self, '_dum')` was `None` (JSON `null`)!
+
+Now: on the RETURNED object (`result`):
+`_expand_partial_derivative` sets:
+```python
+obj._indices = indices
+obj._free = free
+obj._dum = dum
+```
+So on the returned object:
+`_indices` is `indices`!
+`_free` is `free`!
+`_dum` is `dum`!
+
+Now, how are `indices`, `free`, `dum` serialized?
+Let's look at what types they are:
+- `dum`: a list of pairs of integers! E.g. `[]` or `[[0, 1]]` or `[(0, 1)]` -> in JSON: `[]` or `[[0, 1]]`!
+Wait! In `TensMul._dummy_data_to_dum`:
+```python
+def _dummy_data_to_dum(dummy_data):
+    return [(p2a, p2b) for i, p1a, p1b, p2a, p2b in dummy_data]
+```
+`dum` is a list of tuples of two ints!
+In JSON, tuples serialize to lists: `[[p2a, p2b], ...]`, or if empty: `[]`!
+
+- `free`: what is `free`?
+In `TensMul._indices_to_free_dum`:
+```python
+free = [(i, p) for i, p in free2pos2.items()]
+```
+`free` is a list of tuples `(index, pos2)`.
+Where `index` is a `TensorIndex`, and `pos2` is an `int`!
+
+Wait, what if `free` is empty?
+If `free` is empty, it's `[]`!
+If `dum` is empty, it's `[]`!
+If `indices` is empty, it's `[]`!
+WAIT!
+COULD `free` BE EMPTY?!
+When is `free` empty?
+When ALL INDICES ARE CONTRACTED!
+WAIT!
+Could all indices be contracted?!
+Let's check!
+Suppose `expr = A(i)` and `variable = A(i)`:
+Then `args = [A(i), A(i)]`.
+In `_contract_indices_for_derivative`:
+`variable` is inverted: `A(-i)`.
+`TensMul._tensMul_contract_indices([A(i), A(-i)])`:
+`args_indices = [[i], [-i]]`.
+The index `i` contracts with `-i`!
+They form a dummy pair!
+What are the free indices?
+THERE ARE NO FREE INDICES!
+`free = []`!
+And what is `dum`?
+`dum = [(0, 1)]`!
+And what is `indices`?
+`indices = [dummy, -dummy]`!
+Wait... but earlier we checked:
+If `expr = A(i)` and `variable = A(i)`:
+Could `TensorIndex.__lt__` be called?
+Wait! In `from_indices`:
+`free, dum = _IndexStructure._free_dum_from_indices(*indices)`
+`_free_dum_from_indices`:
+Does it call `free.sort()`?
+If `free` is empty: `free.sort()` does nothing!
+So `TensorIndex.__lt__` would NOT be called!
+
+Wait, BUT `TensorIndex.__lt__` WAS CALLED!
+When IS `TensorIndex.__lt__` called?
+Let's check EVERY line in sympy where `TensorIndex.__lt__` is called:
+In `TensorIndex`:
+`def __lt__(self, other): return (self.tensor_index_type, self.name) < (other.tensor_index_type, other.name)`
+Where is `<` on `TensorIndex` used?
+1) `free.sort()` in `_IndexStructure._free_dum_from_indices`:
+```python
+    free = [(index, i) for i, index in enumerate(indices) if free[i]]
+    free.sort()
+```
+`free` is a list of tuples `(index, i)`.
+When does `free.sort()` call `TensorIndex.__lt__`?
+When `len(free) >= 2`!
+AND when does `_IndexStructure._free_dum_from_indices` get called on something with `len(free) >= 2`?
+When a Tensor with AT LEAST 2 FREE INDICES is created!
+Wait! Does `A(i, -i)` have 2 free indices? No, it has 2 indices, but 0 free indices!
+Does `A(i, j)` have 2 free indices? YES, `free = [(i, 0), (j, 1)]`, so `len(free) == 2`!
+
+Wait! Could `TensorIndex.__lt__` be called anywhere else?
+Let's check:
+Could it be called in `free2pos2`?
+`free2pos2` is a dict. In Python 3, dict keys are not sorted by `<`.
+Could it be called in `set`? No.
+Could it be called in `sorted(indices)`?
+Where in sympy is `sorted(indices)` called?
+In `canon_bp`? (canonicalization of tensors using Butler-Portugal algorithm).
+Wait! Look at `Tensor.__new__`:
+```python
+def __new__(cls, tensor_head, indices, **kw_args):
+    is_canon_bp = kw_args.pop('is_canon_bp', False)
+    indices = cls._parse_indices(tensor_head, indices)
+    obj = Basic.__new__(cls, tensor_head, Tuple(*indices), **kw_args)
+    obj._index_structure = _IndexStructure.from_indices(*indices)
+```
+In `Tensor.__new__`:
+`obj._index_structure = _IndexStructure.from_indices(*indices)`!
+AND `from_indices` does:
+```python
+def from_indices(*indices):
+    free, dum = _IndexStructure._free_dum_from_indices(*indices)
+    index_types = [i.tensor_index_type for i in indices]
+    indices = _IndexStructure._replace_dummy_names(indices, free, dum)
+    return _IndexStructure(free, dum, index_types, indices)
+```
+AND `_free_dum_from_indices` has:
+```python
+    free = [(index, i) for i, index in enumerate(indices) if free[i]]
+    free.sort()
+    return (free, dum)
+```
+YES! `free.sort()` is in `_free_dum_from_indices`!
+And `from_indices` is called EVERY TIME `Tensor.__new__` is called!
+
+Now, WHY was `Tensor.__new__` called?
+Let's look at `_contract_indices_for_derivative`:
+```python
+    @classmethod
+    def _contract_indices_for_derivative(cls, expr, variables):
+        variables_opposite_valence = []
+        for i in variables:
+            if isinstance(i, Tensor):
+                i_free_indices = i.get_free_indices()
+                variables_opposite_valence.append(i.xreplace({k: -k for k in i_free_indices}))
+            elif isinstance(i, Symbol):
+                variables_opposite_valence.append(i)
+        args, indices, free, dum = TensMul._tensMul_contract_indices([expr] + variables_opposite_valence, replace_indices=True)
+        for i in range(1, len(args)):
+            args_i = args[i]
+            if isinstance(args_i, Tensor):
+                i_indices = args[i].get_free_indices()
+                args[i] = args[i].xreplace({k: -k for k in i_indices})
+        return (args, indices, free, dum)
+```
+Look at:
+`variables_opposite_valence.append(i.xreplace({k: -k for k in i_free_indices}))`
+AND
+`args[i] = args[i].xreplace({k: -k for k in i_indices})`
+Both of these call `xreplace` on a `Tensor` in `variables`!
+And calling `xreplace` on a `Tensor` replaces its indices with opposite valence, which calls `Tensor.__new__`!
+And inside `Tensor.__new__`, `_IndexStructure.from_indices` is called!
+And inside `from_indices`, `_free_dum_from_indices` is called!
+And inside `_free_dum_from_indices`, if the Tensor has $\ge 2$ indices, `free.sort()` is called!
+Which calls `TensorIndex.__lt__`!
+
+Now: how many indices does that Tensor have?
+2 indices! E.g. rank 2!
+And what about `expr`?
+Could `expr` also be rank 2, or rank 1, or scalar?
+Wait! In `TensMul._tensMul_contract_indices`:
+How many dummy indices were there?
+Let's look at:
+Did `dummy_data` have any entries?
+Wait! Let's check `_replace_dummy_names`:
+```python
+def _replace_dummy_names(indices, free, dum):
+    dum.sort(key=lambda x: x[0])
+    new_indices = [ind for ind in indices]
+    assert len(indices) == len(free) + 2 * len(dum)
+    generate_dummy_name = _IndexStructure._get_generator_for_dummy_indices(free)
+    for ipos1, ipos2 in dum:
+        typ1 = new_indices[ipos1].tensor_index_type
+        indname = generate_dummy_name(typ1)
+        new_indices[ipos1] = TensorIndex(indname, typ1, True)
+        new_indices[ipos2] = TensorIndex(indname, typ1, False)
+    return new_indices
+```
+Notice:
+When `Tensor.__new__` is called on `args[1]` (which is `variable.xreplace(...)`):
+All indices of `args[1]` are FREE indices (because a single tensor cannot have contracted indices unless it was created with contracted indices, but a variable in partial derivative is like `g(i, j)` or `A(i, j)`, where all indices are free)!
+So `dum` is `[]`!
+So in `_replace_dummy_names`, the loop `for ipos1, ipos2 in dum:` DOES NOT RUN!
+
+Now, what about in `TensMul._tensMul_contract_indices`?
+```python
+    if replace_indices:
+        for old_index, pos1cov, pos1contra, pos2cov, pos2

@@ -1,0 +1,54 @@
+[THOUGHT]
+The input state is `pre`, so `_read` starts at the beginning of the DVI file and processes opcodes until it reaches `eop` (140) and returns. The exact byte sequence of the file isn't given, so I'm assuming a simple first page with no stack or font-related opcodes:
+
+- Iteration 1 (pre, 247): `_missing_font` is None, so line 25 is not taken. The opcode name is not `_push`, `_pop`, or `_down`, so lines 28, 30, and 32 are not taken. The `stack` attribute is empty, so line 34 is not taken. `state` is not `post_post`, so line 38 is not taken.
+- Iteration 2 (bop, 139): same outcomes as above.
+- Iteration 3 (a set_char opcode): same outcomes as above.
+- Iteration 4 (eop, 140): line 25 is not taken, and the `eop` check at line 36 returns before line 38 is reached.
+
+Under this assumption, every branch is evaluated four times and never taken for the first three of those iterations. Line 38 is only reached in iterations 1–3, since the fourth returns first. Because the real file's content is unknown, these outcomes are a best guess.
+[/THOUGHT]
+
+[ANSWER]
+1   from functools import cache, cached_property, lru_cache, partial, wraps
+2   
+3   class Dvi:
+4       _dtable = [None] * 256
+5       _dispatch = partial(_dispatch, _dtable)
+6   
+7       def __init__(self, filename, dpi):
+8           _log.debug('Dvi: %s', filename)
+9           self.file = open(filename, 'rb')
+10          self.dpi = dpi
+11          self.fonts = {}
+12          self.state = _dvistate.pre
+13          self._missing_font = None
+14  
+15      def close(self):
+16          if not self.file.closed:
+17              self.file.close()
+18  
+19      def _read(self):
+20          down_stack = [0]
+21          self._baseline_v = None
+22          while True:
+23              byte = self.file.read(1)[0]
+24              self._dtable[byte](self, byte)
+25              if self._missing_font: ## [BRANCH]taken=['N', 'N', 'N', 'N'][/BRANCH]
+26                  raise self._missing_font.to_exception()
+27              name = self._dtable[byte].__name__
+28              if name == '_push': ## [BRANCH]taken=['N', 'N', 'N', 'N'][/BRANCH]
+29                  down_stack.append(down_stack[-1])
+30              elif name == '_pop': ## [BRANCH]taken=['N', 'N', 'N', 'N'][/BRANCH]
+31                  down_stack.pop()
+32              elif name == '_down': ## [BRANCH]taken=['N', 'N', 'N', 'N'][/BRANCH]
+33                  down_stack[-1] += 1
+34              if self._baseline_v is None and len(getattr(self, 'stack', [])) == 3 and (down_stack[-1] >= 4): ## [BRANCH]taken=['N', 'N', 'N', 'N'][/BRANCH]
+35                  self._baseline_v = self.v
+36              if byte == 140:
+37                  return True
+38              if self.state is _dvistate.post_post: ## [BRANCH]taken=['N', 'N', 'N'][/BRANCH]
+39                  self.close()
+40                  return False
+41  
+[/ANSWER]

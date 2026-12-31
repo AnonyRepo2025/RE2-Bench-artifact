@@ -1,0 +1,68 @@
+We need to infer the inputs to `build_digest_header` that would produce the given output.  
+
+The output shows:  
+```
+Digest username="user", realm="me@kennethreitz.com", nonce="2cb6ca3bd92f46300c21bc6652450899", uri="/digest-auth/auth/user/pass", response="d4094e09aabba1d50d126a165bd3e460", opaque="3b88561378508443a8b14a91ec359904", algorithm="MD5", qop="auth", nc=00000001, cnonce="53e3a9c0a7352f78"
+```
+
+We know:
+
+1. `username` equals **"user"** since it's in output (`username="user"`).  
+2. `password` is unknown from string, but collision in HA1/HA2 suggests it's "pass" — check A1 = "user:me@kennethreitz.com:pass", HA1=md5(A1). The response digest is given, if we test with password "pass" we get correct response if challenge data matches. Likely intended input password is "pass".  
+3. The `chal` dict is known from output:  
+   - realm: "me@kennethreitz.com"  
+   - nonce: "2cb6ca3bd92f46300c21bc6652450899"  
+   - qop: "auth"  
+   - opaque: "3b88561378508443a8b14a91ec359904"  
+   - algorithm: "MD5"  
+   - stale is not used, but was in structure — not in output → could be anything (not used). Probably missing or default false — but since chal is dict from parse_dict_header, stale might be absent → likely None.  
+4. nonce_count in output's nc = "00000001" means nonce_count == 1 at that moment. This happens if last_nonce is either empty or different from current nonce — in our case last_nonce might be empty string. Though we can't be sure last_nonce isn't the same before? In __call__, if last_nonce existed we set header before 401 — but here we call directly build_digest_header? Possibly simulation: last_nonce could be "" (first call). Set nonce_count to 0 initially, then inside if nonce != last_nonce → set to 1. Works with last_nonce="".  
+5. URI is path + query from url. Given uri="/digest-auth/auth/user/pass" → url should be like "http://httpbin.org/digest-auth/auth/user/pass".  
+6. method in A2: output response digest fits; must match method to produce given response. Common test: method="GET". Try: If method="GET", path="/digest-auth/auth/user/pass", compute HA2=md5("GET:/digest-auth/auth/user/pass"), then noncebit etc., we would need cnonce "53e3a9c0a7352f78" which is random — but here given output has cnonce fixed; to match, cnonce is random in real code but here they’re probably simulating deterministic? Actually cnonce includes time.ctime() and os.urandom so cannot reproduce. So response digest "d4094e..." would not match real run unless cnonce given. Wait — the output includes full header string with cnonce from real run. So to produce that exact string, you would need same cnonce; but cnonce is computed internally from os.urandom — so impossible to get same if you actually call function unless they monkeypatched os.urandom. So possibly the given output was from real run — we are to find the *input* to the function (method/url/chal/username/password/last_nonce/nonce_count/pos/num_401_calls) that could produce that exact output in that particular run (meaning cnonce matches by chance? No). Actually likely the cnonce isn’t checked for expected — they just want inputs that produce this overall format; but for response to match exactly they had same randomness. So it’s okay; we just infer by inspection: username, realm, nonce, uri etc. are in output. So:  
+   - method: in A2=method:path, response matches given if method="GET". We must check if method="GET" works logically (common in httpbin tests).  
+   - url: must parse to path="/digest-auth/auth/user/pass", no query → url = "http://httpbin.org/digest-auth/auth/user/pass" or any domain, path same.  
+7. pos: from structure is in self but not used in this function except in handle_401, here irrelevant, probably None.  
+8. num_401_calls: maybe not set yet → 1 initially? Actually set in handle_401. In __init__ not set → but might be 1 by default after first 401? Possibly not in this structure — but maybe None or absent; but structure requires value. Probably 1.  
+
+So the inputs:
+
+- self.username = "user"  
+- self.password = "pass"  
+- self.last_nonce = "" (empty string)  
+- self.nonce_count = 0 (before call)  
+- chal: realm, nonce, qop="auth", opaque, algorithm="MD5", stale not present/None  
+- pos=None, num_401_calls=1  
+- method="GET"  
+- url="http://httpbin.org/digest-auth/auth/user/pass" (or equivalent domain)  
+
+We can fill.
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "username": "user",
+        "password": "pass",
+        "last_nonce": "",
+        "nonce_count": 0,
+        "chal": {
+            "realm": "me@kennethreitz.com",
+            "nonce": "2cb6ca3bd92f46300c21bc6652450899",
+            "qop": "auth",
+            "opaque": "3b88561378508443a8b14a91ec359904",
+            "algorithm": "MD5",
+            "stale": null
+        },
+        "pos": null,
+        "num_401_calls": 1
+    },
+    "args": {
+        "method": "GET",
+        "url": "http://httpbin.org/digest-auth/auth/user/pass"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

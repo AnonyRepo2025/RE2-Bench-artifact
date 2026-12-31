@@ -1,0 +1,74 @@
+We are given that the output of `__contains__` is `True`.  
+
+The `__contains__` method calls `contains(item)` and returns its result.  
+
+In this function, `contains` will:
+
+1. Coerce item to `Version` (if possible), using `_coerce_version(item)`.
+2. If conversion fails → returns `False`.
+3. If installed=True and version.is_prerelease → prereleases=True. But we don't have `installed` in the call (default None).
+4. Then calls `filter([version], prereleases=prereleases)`.
+5. Returns `bool(list(...))`.
+
+Key parts:  
+- If `_specs` is empty, `filter` behavior depends on `prereleases`.  
+  - If `prereleases` is True → all iterable items are returned → yields the single version → `bool([version]) → True`.
+  - If `prereleases` is False → returns items only if not prerelease. So if version is a final release, → True.  
+  - If `prereleases` is None and `self.prereleases` is also None (which happens when `_specs` empty, `_prereleases` None) → filter skips first "if self._specs" branch, goes to else branch:  
+    - `prereleases` is None → falls through to bottom of else: it collects final releases and prereleases separately → if we have only prerelease in item and no final releases, `filtered` is empty → returns found_prereleases → so prerelease → True. If final release → filtered gets it → True.
+
+Edge case: If `_specs` is not empty, filtering further happens through each spec’s filter sequentially. For the result to be True, version must pass all spec filters.
+
+Also, from `__contains__`, `prereleases` passed to `contains` is default None. That means in `contains`, `prereleases` argument is None. Then in `filter`, first line:  
+```
+if prereleases is None and self.prereleases is not None:
+    prereleases = self.prereleases
+```
+So if `self.prereleases` returns something (not None), it overrides.  
+`self.prereleases` returns `_prereleases` if not None; otherwise if `_specs` empty → None; if any spec has prereleases=True → True; else None.
+
+To get a True overall:
+
+Simplest case:  
+- `_specs = []` (empty frozenset) → self.prereleases = None if `_prereleases` None.  
+- filter called with prereleases=None, specs empty → goes to else, prereleases None → then loops over items; if version is a normal release → filtered has it → True. Or prerelease also True if only prerelease present.
+
+We can choose simplest:  
+Empty specs, item is any valid version string, like "1.0". Output True.
+
+Also `_prereleases` can be None or False/True. If we want guaranteed True with empty specs:
+- If `_prereleases` is False → prereleases=False in filter’s else branch → only final releases yield True.  
+- If `_prereleases` is True → returns everything, True even for prerelease.  
+- If `_prereleases` is None → only prerelease works if no final? Both work in empty case? Let’s check:  
+Empty specs, prereleases=None → goes to bottom collecting both → always at least one list non-empty for valid version. So always True for any valid version.
+
+Thus many combos work. We pick minimal:
+
+Given output True, the minimal plausible input: no specs in the set, no prereleases restriction, and item is a valid version like "1.0".  
+
+Check filter flow:  
+`__contains__("1.0")` → self._specs empty → self.prereleases None (since _prereleases None and _specs empty) → filter([Version("1.0")], prereleases=None) → skip first if (specs empty) → else: prereleases None → go to bottom: parsed_version.is_prerelease False → filtered=[item] → returns iter(filtered) → list = [Version("1.0")] → bool True.
+
+Perfect.
+
+So:
+- self._specs = [] (frozenset())
+- self._prereleases = None
+- args.item = "1.0"
+
+We could use any valid version string. Keep simple.
+
+[INPUT]
+```
+{
+    "self": {
+        "_specs": [],
+        "_prereleases": null
+    },
+    "args": {
+        "item": "1.0"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

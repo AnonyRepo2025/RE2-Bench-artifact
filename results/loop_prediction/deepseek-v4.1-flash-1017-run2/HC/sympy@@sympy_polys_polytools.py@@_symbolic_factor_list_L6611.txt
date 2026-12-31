@@ -1,0 +1,124 @@
+[THOUGHT]
+The input is `expr = cos(phi)`. We call `_symbolic_factor_list(expr, opt={'fraction': True}, method='factor')`.
+
+Line 24-25: `args = [i._eval_factor() if hasattr(i, '_eval_factor') else i for i in Mul.make_args(expr)]`.
+
+`Mul.make_args(cos(phi))` returns `(cos(phi),)` — a single argument since cos(phi) is not a Mul. So `args = [cos(phi)]`.
+
+Now the for loop at line 26: `for arg in args:`. Since `args` has a single element `cos(phi)`, the loop runs once:
+- Iteration 1: `arg = cos(phi)`, and `args = [cos(phi)]`.
+
+Inside the loop, `cos(phi).is_Number` is False, and `pure_complex(cos(phi))` returns None presumably. `cos(phi).is_Pow` is False. So base, exp = cos(phi), S.One.
+
+Then `_poly_from_expr(cos(phi), opt)` is called. In the `factor` method, for a non-polynomial expression like cos(phi), this raises `PolificationFailed`. So we go to `except PolificationFailed as exc: factors.append((exc.expr, exp))`. So `factors = [(cos(phi), 1)]`.
+
+Then method == 'factor' (not 'sqf'), so skip lines 71-73.
+
+Line 75-77: `rv = defaultdict(int)`, then `for k, v in factors:` — factors = [(cos(phi), 1)], so single iteration:
+- k = cos(phi), v = 1, factors = [(cos(phi), 1)].
+
+Then rv[cos(phi)] += 1.
+
+So annotations:
+- Line 26: arg = [cos(phi)], args = [[cos(phi)]] — wait, args stays the same (list in comprehension, then loop iterates). args = [cos(phi)] throughout, one iteration. So args = [[cos(phi)]] (one entry per iteration).
+
+Actually the format is: each variable gets a list with one entry per loop iteration. For the first loop (line 26), 1 iteration:
+- arg: [cos(phi)]
+- args: [[cos(phi)]]
+
+For line 76 loop: 1 iteration:
+- k: [cos(phi)]
+- v: [1]
+- factors: [[(cos(phi), 1)]]
+
+Wait, need to double-check: `pure_complex(arg)` — that's for complex numbers. cos(phi) is not complex number type — returns None. OK.
+
+Also there's a list comprehension at line 24-25 but it's a list comp with no STATE annotations in the prompt — we only annotate what's given.
+
+So:
+
+Line 26: `## [STATE]arg=[cos(phi)][/STATE] [STATE]args=[[cos(phi)]][/STATE]`
+
+Line 76: `## [STATE]k=[cos(phi)][/STATE] [STATE]v=[1][/STATE] [STATE]factors=[[(cos(phi), 1)]][/STATE]`
+[/THOUGHT]
+
+[ANSWER]
+1 from functools import wraps, reduce
+2 from operator import mul
+3 from collections import Counter, defaultdict
+4 from sympy.core import (
+5     S, Expr, Add, Tuple
+6 )
+7 from sympy.core.evalf import (
+8     pure_complex, evalf, fastlog, _evalf_with_bounded_error, quad_to_mpmath)
+9 from sympy.core.mul import Mul, _keep_coeff
+10 from sympy.polys.polyerrors import (
+11     OperationNotSupported, DomainError,
+12     CoercionFailed, UnificationFailed,
+13     GeneratorsNeeded, PolynomialError,
+14     MultivariatePolynomialError,
+15     ExactQuotientFailed,
+16     PolificationFailed,
+17     ComputationFailed,
+18     GeneratorsError,
+19 )
+20 
+21 def _symbolic_factor_list(expr, opt, method):
+22     coeff, factors = S.One, []
+23 
+24     args = [i._eval_factor() if hasattr(i, '_eval_factor') else i
+25         for i in Mul.make_args(expr)]
+26     for arg in args:## [STATE]arg=[cos(phi)][/STATE] [STATE]args=[[cos(phi)]][/STATE]
+27         if arg.is_Number or (isinstance(arg, Expr) and pure_complex(arg)):
+28             coeff *= arg
+29             continue
+30         elif arg.is_Pow and arg.base != S.Exp1:
+31             base, exp = arg.args
+32             if base.is_Number and exp.is_Number:
+33                 coeff *= arg
+34                 continue
+35             if base.is_Number:
+36                 factors.append((base, exp))
+37                 continue
+38         else:
+39             base, exp = arg, S.One
+40 
+41         try:
+42             poly, _ = _poly_from_expr(base, opt)
+43         except PolificationFailed as exc:
+44             factors.append((exc.expr, exp))
+45         else:
+46             func = getattr(poly, method + '_list')
+47 
+48             _coeff, _factors = func()
+49             if _coeff is not S.One:
+50                 if exp.is_Integer:
+51                     coeff *= _coeff**exp
+52                 elif _coeff.is_positive:
+53                     factors.append((_coeff, exp))
+54                 else:
+55                     _factors.append((_coeff, S.One))
+56 
+57             if exp is S.One:
+58                 factors.extend(_factors)
+59             elif exp.is_integer:
+60                 factors.extend([(f, k*exp) for f, k in _factors])
+61             else:
+62                 other = []
+63 
+64                 for f, k in _factors:
+65                     if f.as_expr().is_positive:
+66                         factors.append((f, k*exp))
+67                     else:
+68                         other.append((f, k))
+69 
+70                 factors.append((_factors_product(other), exp))
+71     if method == 'sqf':
+72         factors = [(reduce(mul, (f for f, _ in factors if _ == k)), k)
+73                    for k in {i for _, i in factors}]
+74 
+75     rv = defaultdict(int)
+76     for k, v in factors:## [STATE]k=[cos(phi)][/STATE] [STATE]v=[1][/STATE] [STATE]factors=[[(cos(phi), 1)]][/STATE]
+77         rv[k] += v
+78     return coeff, list(rv.items())
+[/ANSWER]

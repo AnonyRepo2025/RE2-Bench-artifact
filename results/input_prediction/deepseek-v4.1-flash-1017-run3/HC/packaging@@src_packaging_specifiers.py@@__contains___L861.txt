@@ -1,0 +1,78 @@
+Let's reason through how `__contains__` works.
+
+`__contains__(self, item)` simply calls `self.contains(item)`.  
+`contains` first coerces `item` to a `Version` instance via `_coerce_version`.  
+If it's `None` (invalid version), returns `False`.  
+Otherwise checks:
+
+```
+if installed and version.is_prerelease:
+    prereleases = True
+return bool(list(self.filter([version], prereleases=prereleases)))
+```
+
+Since we have output `True`, the version matched the specifiers (considering prereleases logic).
+
+No `installed` argument passed here, so installed=None.  
+
+We need a simple case where the `SpecifierSet` clearly contains the given version.
+
+A trivial working example:  
+- `_specs`: Could be an empty frozenset — that means it accepts everything unless filtered explicitly.  
+- `_prereleases`: `None` means default logic.
+
+Let's check: if `_specs` empty, in `filter()`:
+
+```
+if self._specs: # skipped
+else:
+    if prereleases is True: return iter(iterable)
+    if prereleases is False: filter out prereleases
+```
+
+Here prereleases argument passed to `filter` is from `contains`, which is `None` by default, then in filter:
+
+```
+if prereleases is None and self.prereleases is not None: prereleases = self.prereleases
+```
+
+If `_prereleases = None` and empty specs, `self.prereleases` returns None, so prereleases stays None.  
+Then goes to the final for-loop that separates prerelease vs final.  
+If the version is final (not prerelease), it's added to `filtered`, so `filtered` not empty → `iter(filtered)` returned, so that version is contained.  
+So with an empty spec set, any final version returns True.
+
+Easiest: Pick `item = "1.0"` (final version) → output True.  
+Set `_specs = []` (but converted to frozenset means it's empty).  
+Set `_prereleases = None`.
+
+Let's verify:  
+`SpecifierSet(specifiers="")` → split gives [], `_specs`=frozenset(), `_prereleases`=None.  
+`contains("1.0")` → `filter([Version("1.0")], prereleases=None)`.  
+filter: prereleases stays None, `_specs` empty → not True/False branch → goes to final loop.  
+Version("1.0").is_prerelease = False → goes into `filtered`, returns iter([Version("1.0")]), bool(list(...)) → True.
+
+That matches.
+
+So plausible input:  
+`_specs`: [] (will be stored as frozenset but given as list in JSON structure).  
+`_prereleases`: null  
+`item`: "1.0"
+
+No kwargs.
+
+Final answer:
+
+[INPUT]
+```
+{
+    "self": {
+        "_specs": [],
+        "_prereleases": null
+    },
+    "args": {
+        "item": "1.0"
+    },
+    "kwargs": {}
+}
+```
+[/INPUT]

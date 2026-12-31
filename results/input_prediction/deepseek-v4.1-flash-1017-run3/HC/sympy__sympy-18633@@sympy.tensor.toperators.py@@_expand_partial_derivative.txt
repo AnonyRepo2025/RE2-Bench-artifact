@@ -1,0 +1,48 @@
+We are told that the `_expand_partial_derivative` method produced the output `_indices = []`, `_free = []`, `_dum = []`. This is the result of calling `PartialDerivative(expr, *variables)` and then calling its `_expand_partial_derivative` method.  
+Looking at `_expand_partial_derivative`:
+
+1. It calls `_contract_indices_for_derivative(self.expr, self.variables)` to get `args, indices, free, dum`.
+2. It creates `obj = self.func(*args)` and sets `obj._indices`, `obj._free`, `obj._dum`.
+3. Result is `obj`.
+
+So the given `_indices`, `_free`, `_dum` are the ones assigned inside this method, so they come from `_contract_indices_for_derivative`.
+
+Inside `_contract_indices_for_derivative`, the `indices, free, dum` are computed via `TensMul._tensMul_contract_indices`.
+
+If the output has empty `_indices`, `_free`, `_dum`, that means there were no Tensor or Symbol indices in expr or variables that produce indices.  
+
+The typical minimal case yielding empty lists: expr is a scalar (no free indices), variables empty, or variables that are scalars. But variables in PartialDerivative is the list of differentiation variables; each variable is either a Tensor (with indices) or a Symbol. If variable is a Symbol, `variables_opposite_valence` just appends it (no indices involved). A Symbol’s `get_indices`? Not called, since only Tensor gets index processing in the loop.
+
+Actually:  
+In `_contract_indices_for_derivative`:  
+For each variable in `variables`:
+
+- If isinstance(i, Tensor): get free indices, invert them, append to variables_opposite_valence.
+- elif isinstance(i, Symbol): append i as is.
+
+Then call TensMul._tensMul_contract_indices([expr] + variables_opposite_valence, replace_indices=True).  
+If `expr` is a scalar (no indices) and all variables are Symbols (no indices), then no indices → indices = [], free = [], dum = [].
+
+Thus if `_indices` = [], `_free` = [], `_dum` = [], likely expr was scalar and variables were symbols (no tensors with indices).  
+
+So self originally had some expression with no indices and symbols as variables. For the output we just need `self._indices`, `self._free`, `self._dum` — these were set during __new__ of PartialDerivative? Actually the output dict refers to the object after expand. But since they want the input to _expand_partial_derivative for it to produce that output — they gave structure with "self": { "_indices": XXX, "_free": XXX, "_dum": XXX}. That’s weird — PartialDerivative's initial _indices etc are set in __new__, not necessarily equal to output. But minimal: the inputs are the attributes of self before method call.
+
+Given they want a match with output all empty, easiest feasible input is also all empty (e.g. self._indices = [], etc.) because then _contract_indices_for_derivative will overwrite them anyway (since it recalculates from expr and variables). So we can assume initial attributes could be anything, but for simplicity we just say that the input self had _indices=[], _free=[], _dum=[] from construction.
+
+Actually construction: In __new__, args, indices, free, dum = _contract_indices_for_derivative(...). So if __new__ produced empty ones, then attributes match. That’s consistent: if expr scalar, variables symbols → then _indices=[] etc. So in input to _expand_partial_derivative, self already has these empty lists.
+
+Thus fill placeholders with empty lists.
+
+[INPUT]  
+```json
+{
+    "self": {
+        "_indices": [],
+        "_free": [],
+        "_dum": []
+    },
+    "args": {},
+    "kwargs": {}
+}
+```  
+[/INPUT]

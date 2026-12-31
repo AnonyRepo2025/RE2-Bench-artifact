@@ -1,0 +1,70 @@
+[THOUGHT]
+The call passes one positional argument, `ys = ["[0, 1]"]`, so the function receives `*ys = (["[0, 1]"],)`.
+
+**Line 12:** `ys_types = set(type_of_target(x) for x in ys)`
+- `ys` is the tuple `(["[0, 1]"],)`. `attach_unique` returns non-array inputs unchanged, so `ys` stays as this one-element tuple.
+- The generator iterates once, so `x` takes one value: `["[0, 1]"]`.
+- The state for `x` is `[['[0, 1]']]`.
+- `ys` does not change during the loop, so it is repeated once: `[(['[0, 1]'],)]`.
+
+**Line 44:** `chain.from_iterable((i for i in _unique_labels(y, xp=xp)) for y in ys)`
+- The outer generator runs once, with `y = ["[0, 1]"]`.
+- `ys_types` is `{"binary"}`, so `_FN_UNIQUE_LABELS["binary"]` is the multiclass unique function. For a plain list it returns `set(y)`, which is `{"[0, 1]"}`.
+- The inner generator `i` iterates over that set once, so `i` is `['[0, 1]']`.
+- `_unique_labels(y, xp=xp)` is evaluated once and returns `{"[0, 1]"}`, so its state is `[{'[0, 1]'}]`.
+
+The rest of the function is consistent with this trace: `ys_types` has one element, `label_type = "binary"`, and the code takes the non-array path.
+[/THOUGHT]
+
+[ANSWER]
+1 from itertools import chain
+2 from sklearn.utils._array_api import get_namespace
+3 from sklearn.utils._unique import attach_unique, cached_unique
+4 from sklearn.utils.validation import _assert_all_finite, _num_samples, check_array
+5 
+6 def unique_labels(*ys):
+7     ys = attach_unique(*ys, return_tuple=True)
+8     xp, is_array_api_compliant = get_namespace(*ys)
+9     if len(ys) == 0:
+10         raise ValueError("No argument has been passed.")
+11 
+12     ys_types = set(type_of_target(x) for x in ys)## [STATE]x=[['[0, 1]']][/STATE] [STATE]ys=[(['[0, 1]'],)][/STATE]
+13     if ys_types == {"binary", "multiclass"}:
+14         ys_types = {"multiclass"}
+15 
+16     if len(ys_types) > 1:
+17         raise ValueError("Mix type of y not allowed, got types %s" % ys_types)
+18 
+19     label_type = ys_types.pop()
+20 
+21     if (
+22         label_type == "multilabel-indicator"
+23         and len(
+24             set(
+25                 check_array(y, accept_sparse=["csr", "csc", "coo"]).shape[1] for y in ys
+26             )
+27         )
+28         > 1
+29     ):
+30         raise ValueError(
+31             "Multi-label binary indicator input with different numbers of labels"
+32         )
+33 
+34     _unique_labels = _FN_UNIQUE_LABELS.get(label_type, None)
+35     if not _unique_labels:
+36         raise ValueError("Unknown label type: %s" % repr(ys))
+37 
+38     if is_array_api_compliant:
+39 
+40         unique_ys = xp.concat([_unique_labels(y, xp=xp) for y in ys])
+41         return xp.unique_values(unique_ys)
+42 
+43     ys_labels = set(
+44         chain.from_iterable((i for i in _unique_labels(y, xp=xp)) for y in ys)## [STATE]i=['[0, 1]'][/STATE] [STATE]_unique_labels(y, xp=xp)=[{'[0, 1]'}][/STATE]
+45     )
+46 
+47     if len(set(isinstance(label, str) for label in ys_labels)) > 1:
+48         raise ValueError("Mix of label input types (string and number)")
+49 
+50     return xp.asarray(sorted(ys_labels))
+[/ANSWER]

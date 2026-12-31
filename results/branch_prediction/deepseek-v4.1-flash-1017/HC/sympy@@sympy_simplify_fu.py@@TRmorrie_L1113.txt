@@ -1,0 +1,104 @@
+[THOUGHT]
+Call TRmorrie("cos(phi)". That returns bottom_up(rv, f) which will at some point call f on the expression "cos(phi)" (an atom). Let's trace the calls.
+
+bottom_up first calls f on the leaves (atoms) then the parents. The expression here is cos(phi) which is not an atom? Actually atoms are phi and cos? bottom_up calls f on phi, then on cos(phi)? Let's think: bottom_up traverses: it calls f on each node after traversing children. For cos(phi), children: phi (Atom), cos (FunctionClass). So it calls f(phi, ...), f(cos, ...)? Actually bottom_up in sympy: it calls f(node) for each node from leaves to root. So for cos(phi), we get f(phi), f(cos), f(cos(phi)). And cos is an AppliedUndef? Actually here cos is the cos class from trigonometric. cos itself is a class, is_Mul=False.
+
+So for f(phi): rv=phi, rv.is_Mul? phi is Symbol, is_Mul=False -> branch `if not rv.is_Mul:` taken=Y, returns rv. So first call f(phi) -> not is_Mul -> Y.
+
+f(cos): cos is a class? Actually cos is an instance? Wait cos is a FunctionClass, its instance? bottom_up will call f on cos class? In sympy bottom_up traverses the expression tree, calling f on each node. cos is the head of the expression cos(phi). But bottom_up might call f on the function head? Typically bottom_up returns the result of f applied to each node. The nodes include cos as an object? Actually cos(phi) has args=(phi,), func=cos. bottom_up does: for node in ... it does f(node). Will it call f(cos)? Probably not, since cos is not in the tree as a separate node, it's the func attribute. Let's check sympy.core.traversal.bottom_up: it does:
+def bottom_up(rv, F, atoms=True, nonbasic=False):
+    ...
+    def rec(expr):
+        args = ...
+        for a in args: rec(a)
+        return F(expr)
+So it recurses into args. For cos(phi), args = (phi,). So rec(phi) then F(cos(phi)). So f is called on phi and cos(phi). So f(cos) not called. So calls: f(phi): not is_Mul -> Y.
+
+Then f(cos(phi)): rv=cos(phi), rv.is_Mul? cos(phi) is a cos instance, is_Mul=False -> branch not taken? Wait `if not rv.is_Mul:` true -> taken = Y again. So f(cos(phi)) returns rv (no changes). So that's all. So there are two encounters of that branch: first for phi, second for cos(phi). Both true -> Y,Y.
+
+But wait: TRmorrie wraps bottom_up(rv, f) where rv is cos(phi). So the calls are f(phi) and f(cos(phi)). Both have is_Mul False -> branch taken Y each time.
+
+Thus the list for line 10 is ['Y','Y'].
+
+But check: Does bottom_up call f on the innermost first? Yes. phi is an atom, so rec(phi): args empty, call F(phi). So f(phi): not is_Mul -> Y. Then rec(cos(phi)): rec(phi) done, then F(cos(phi)): f(cos(phi)): not is_Mul -> Y. So two Y's.
+
+Thus line 10: if not rv.is_Mul: ## [BRANCH]taken=[Y, Y][/BRANCH]
+
+Only that branch is annotated in the code? The code has only one [BRANCH] marker at line 10. The other branches inside f (like if first, etc.) are not marked with [BRANCH] in the given code. So we only fill that one.
+
+Wait the given code: only line 10 has [BRANCH]taken=??[/BRANCH]. No other branch markers. So we only need to replace that.
+
+Thus answer: taken=['Y', 'Y'].
+
+Check if first flag: f is called with first=True by default? Actually bottom_up calls F(expr) without first argument, so first defaults to True. But in f(phi): phi is not Mul -> return rv. first=True but not used. In f(cos(phi)): also not Mul -> return rv. So the inner if first never reached because we return early. So no other branches encountered.
+
+Thus final: ['Y', 'Y'].
+[/THOUGHT]
+
+[ANSWER]
+1 from collections import defaultdict
+2 from sympy.core.mul import Mul
+3 from sympy.core.traversal import bottom_up
+4 from sympy.functions.elementary.trigonometric import (
+5     cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
+6 
+7 def TRmorrie(rv):
+8 
+9     def f(rv, first=True):
+10        if not rv.is_Mul: ## [BRANCH]taken=['Y', 'Y'][/BRANCH]
+11            return rv
+12        if first:
+13            n, d = rv.as_numer_denom()
+14            return f(n, 0)/f(d, 0)
+15
+16        args = defaultdict(list)
+17        coss = {}
+18        other = []
+19        for c in rv.args:
+20            b, e = c.as_base_exp()
+21            if e.is_Integer and isinstance(b, cos):
+22                co, a = b.args[0].as_coeff_Mul()
+23                args[a].append(co)
+24                coss[b] = e
+25            else:
+26                other.append(c)
+27
+28        new = []
+29        for a in args:
+30            c = args[a]
+31            c.sort()
+32            while c:
+33                k = 0
+34                cc = ci = c[0]
+35                while cc in c:
+36                    k += 1
+37                    cc *= 2
+38                if k > 1:
+39                    newarg = sin(2**k*ci*a)/2**k/sin(ci*a)
+40                    take = None
+41                    ccs = []
+42                    for i in range(k):
+43                        cc /= 2
+44                        key = cos(a*cc, evaluate=False)
+45                        ccs.append(cc)
+46                        take = min(coss[key], take or coss[key])
+47                    for i in range(k):
+48                        cc = ccs.pop()
+49                        key = cos(a*cc, evaluate=False)
+50                        coss[key] -= take
+51                        if not coss[key]:
+52                            c.remove(cc)
+53                    new.append(newarg**take)
+54                else:
+55                    b = cos(c.pop(0)*a)
+56                    other.append(b**coss[b])
+57
+58        if new:
+59            rv = Mul(*(new + other + [
+60                cos(k*a, evaluate=False) for a in args for k in args[a]]))
+61
+62        return rv
+63
+64    return bottom_up(rv, f)
+65
+[/ANSWER]

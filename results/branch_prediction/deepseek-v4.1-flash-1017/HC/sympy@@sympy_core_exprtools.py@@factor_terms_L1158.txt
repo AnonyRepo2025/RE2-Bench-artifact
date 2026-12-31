@@ -1,0 +1,116 @@
+[THOUGHT]
+We call factor_terms with expr = 3 + I, which becomes an Add via sympify. We then call do(Add(3, I)).
+
+Line 19: `not isinstance(expr, Basic) or expr.is_Atom` — Add(3, I) is Basic, not an Atom, so this is False → N (only once).
+Line 20: inside the if that didn't run, so not evaluated.
+Line 24-25: `expr.is_Pow or expr.is_Function or is_iterable or not hasattr(expr, 'args_cnc')` — Add is not Pow, not Function, not iterable, has args_cnc → False, so we skip to line 32.
+Line 32: `isinstance(expr, (Sum, Integral))` — Add is not Sum/Integral → N.
+Line 37: cont, p = as_content_primitive for 3 + I. Contents: gcd of coefficients and rationals — cont=1, p=3 + I (an Add).
+Line 38: `p.is_Add` — True → Y.
+Lines 39-50: process list_args = [3, I].
+For each a, check line 47: `e.is_Mul and e != Mul(*e.args)`.
+- for 3: as_base_exp → (3, 1). e=1, not Mul → condition False (no branch annotation on that line, so skip).
+- for I: as_base_exp → (I, 1). e=1, not Mul → condition False.
+So line 47 is inside a for loop; it's executed twice, both False → [N, N].
+(If a branch marker is on line 47, we record for each encounter: 3→N, I→N.)
+Line 50: p = Add._from_args([3, I]) = 3 + I.
+Line 51-54: gcd_terms(...).xreplace({}) → returns 3 + I (no change).
+Line 55: `elif p.args:` — not reached because we took the if branch at line 38.
+Line 58: rv = _keep_coeff(1, 3+I, clear=False, sign=False).
+Return rv.
+
+Thus the only branch encounters:
+Line 19: N (once)
+Line 20: not reached → no record? Wait: If line 19 is False, we skip the whole if block. The instructions say: for each time that branch point is encountered. Since line 20 is inside the if block that wasn't entered, it's not encountered. But the format expects a list for each branch marker; if never encountered, list should be empty [].
+
+However, look carefully: the problem says "For each time that branch point is encountered during execution: Append 'Y' if that branch is taken. Append 'N' if that branch is not taken." If never encountered, the list is empty.
+
+Line 32: N (once)
+Line 38: Y (once)
+Line 47: encountered twice (for a=3, a=I) both N → [N, N]
+Line 55: not reached → []
+
+Now check: Are there any other branches in code? Only those with markers.
+So:
+Line 19: [N]
+Line 20: [] (not encountered)
+Line 32: [N]
+Line 38: [Y]
+Line 47: [N, N]
+Line 55: [] (not encountered, because p.is_Add was True)
+
+Double-check line 47 loop: list_args = [3, I]. For a=3: b,e = 3,1. e.is_Mul → False → condition False → N. For a=I: b,e = I,1. e.is_Mul → False → N. So yes [N, N].
+
+Thus final annotations:
+19: [N]
+20: []
+32: [N]
+38: [Y]
+47: [N, N]
+55: []
+[/THOUGHT]
+
+[ANSWER]
+1 from .add import Add
+2 from .mul import Mul, _keep_coeff
+3 from .basic import Basic
+4 from .expr import Expr
+5 from .sympify import sympify
+6 from .symbol import Dummy
+7 from sympy.utilities.iterables import (common_prefix, common_suffix,
+8         variations, iterable, is_sequence)
+9 from sympy.concrete.summations import Sum
+10 from sympy.integrals.integrals import Integral
+11 from .symbol import Dummy
+12 
+13 def factor_terms(expr: Expr | complex, radical=False, clear=False, fraction=False, sign=True) -> Expr:
+14     def do(expr):
+15         from sympy.concrete.summations import Sum
+16         from sympy.integrals.integrals import Integral
+17         is_iterable = iterable(expr)
+18 
+19         if not isinstance(expr, Basic) or expr.is_Atom: ## [BRANCH]taken=[N][/BRANCH]
+20             if is_iterable: ## [BRANCH]taken=[] [/BRANCH]
+21                 return type(expr)([do(i) for i in expr])
+22             return expr
+23 
+24         if expr.is_Pow or expr.is_Function or \
+25                 is_iterable or not hasattr(expr, 'args_cnc'):
+26             args = expr.args
+27             newargs = tuple([do(i) for i in args])
+28             if newargs == args:
+29                 return expr
+30             return expr.func(*newargs)
+31 
+32         if isinstance(expr, (Sum, Integral)): ## [BRANCH]taken=[N][/BRANCH]
+33             return _factor_sum_int(expr,
+34                 radical=radical, clear=clear,
+35                 fraction=fraction, sign=sign)
+36 
+37         cont, p = expr.as_content_primitive(radical=radical, clear=clear)
+38         if p.is_Add: ## [BRANCH]taken=[Y][/BRANCH]
+39             list_args = [do(a) for a in Add.make_args(p)]
+40             if not any(a.as_coeff_Mul()[0].extract_multiplicatively(-1) is None
+41                        for a in list_args):
+42                 cont = -cont
+43                 list_args = [-a for a in list_args]
+44             special = {}
+45             for i, a in enumerate(list_args):
+46                 b, e = a.as_base_exp()
+47                 if e.is_Mul and e != Mul(*e.args): ## [BRANCH]taken=[N, N][/BRANCH]
+48                     list_args[i] = Dummy()
+49                     special[list_args[i]] = a
+50             p = Add._from_args(list_args)
+51             p = gcd_terms(p,
+52                 isprimitive=True,
+53                 clear=clear,
+54                 fraction=fraction).xreplace(special)
+55         elif p.args: ## [BRANCH]taken=[] [/BRANCH]
+56             p = p.func(
+57                 *[do(a) for a in p.args])
+58         rv = _keep_coeff(cont, p, clear=clear, sign=sign)
+59         return rv
+60     expr2 = sympify(expr)
+61     return do(expr2)
+62 
+[/ANSWER]

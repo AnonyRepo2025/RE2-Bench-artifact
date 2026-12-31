@@ -1,0 +1,137 @@
+Let's go step-by-step.
+
+We have:
+
+```
+factor_terms(expr="2*x/(a**2*x**2 - a**2*y**2)")
+```
+
+---
+
+**Step 1 — `sympify(expr)`**
+
+We call `sympify("2*x/(a**2*x**2 - a**2*y**2)")`.  
+This parses into a SymPy expression:
+
+```
+2*x/(a**2*x**2 - a**2*y**2)
+```
+
+---
+
+**Step 2 — `do(expr)`**
+
+Check if the expression is Basic and not an Atom. Here expr is a Mul (2*x * (denominator)^-1).  
+It is not `Pow`, not `Function`, not iterable, and `hasattr(expr, 'args_cnc')` is True for Mul.
+
+So we proceed to the `as_content_primitive` step.
+
+---
+
+**Step 3 — `expr.as_content_primitive(radical=False, clear=False)`**
+
+`as_content_primitive` pulls out numeric content.
+
+Expression:  
+`2*x/(a**2*x**2 - a**2*y**2)`
+
+Factor denominator: `a**2*(x**2 - y**2)`
+
+So expr = `2*x / (a**2*(x**2 - y**2))`.  
+That could also be written as `(2/a**2) * (x/(x**2 - y**2))`.
+
+`as_content_primitive` will pull out `2` as the content and return:  
+cont = 2, p = x/(a**2*(x**2 - y**2)).
+
+Wait — does it pull out `2` or `2/a**2`?  
+`as_content_primitive` extracts Rational content only from the overall expression — the `2` in numerator is the only Rational.
+
+But what about a? It’s symbolic, so content = 2, primitive part = `x/(a**2*(x**2 - y**2))`. Actually let’s think — denominator has a**2, so when you divide by 2, the expression becomes `x/(a**2*(x**2 - y**2))`.
+
+But check: original = `2*x/(a**2*(x**2 - y**2))`. Dividing by 2 yields `x/(a**2*(x**2 - y**2))`. Yes. So cont=2, p = `x/(a**2*(x**2 - y**2))`.
+
+But `p` is a Mul, not an Add — so we don't need to do the `p.is_Add` branch.
+
+---
+
+**Step 4 — since p is not Add, we check `elif p.args:`**
+
+p.args = (x, 1/(a**2*(x**2 - y**2))) (or maybe (x, (a**2*(x**2 - y**2))**(-1))). We apply `do` to each:
+
+- For `x` (Symbol), it's Atom → returns x.
+- For `1/(a**2*x**2 - a**2*y**2)`? Wait p is `x/(a**2*(x**2 - y**2))`. The denominator's inside: `a**2*(x**2 - y**2)` is a Mul (a**2 * (x**2 - y**2)).
+
+We apply `do` to `(a**2*(x**2 - y**2))**(-1)` — that's a Pow → first branch: args = (a**2*(x**2 - y**2), -1).
+
+`do(a**2*(x**2 - y**2))` → This is a Mul: args_cnc possible, content primitive: a**2*(x**2 - y**2) → content=1, primitive same. p is Mul, has args: a**2 and (x**2 - y**2). We apply `do` to each:
+
+- `a**2` is Pow → do(a)**2 → do(a): a is Symbol Atom → a. So a**2 unchanged.
+- `(x**2 - y**2)` is Add → do it: content=1, p is Add, so we get list_args and check sign extraction:  
+  x**2 and -y**2. For each, as_coeff_Mul()[0] is 1 and -1; can extract -1 from -y**2 (gives y**2), and from x**2 gives -x**2, so all can be negated. So cont = -1, list_args=[-x**2, y**2]. But then we take gcd_terms? Actually code: it makes `p = Add._from_args(list_args)`. So p = -x**2 + y**2 = -(x**2 - y**2). Then `gcd_terms(...)` no change probably since isprimitive. Finally cont=-1, p=(-x**2+y**2). Then `_keep_coeff(-1, p)` = -(-x**2+y**2) = x**2 - y**2 (sign=True default toggles sign back). So it remains the same? Let's check: after sign=True, _keep_coeff(cont=-1, p=-x**2+y**2, sign=True) will multiply cont into p? I believe _keep_coeff with sign=True just returns cont*p if cont!=1, possibly reordering. cont=-1, p=(-x**2+y**2) => -1*(-x**2+y**2) = x**2 - y**2 — indeed unchanged.
+
+So do((x**2 - y**2)) returns (x**2 - y**2). Then p = a**2*(x**2 - y**2) → unchanged → so Pow(-1 exponent) unchanged. So do returns 1/(a**2*(x**2 - y**2)).
+
+So p’s args do(x)=x, do(1/(...))=1/(a**2*(x**2 - y**2)). So p_done = x/(a**2*(x**2 - y**2)).
+
+---
+
+**Step 5 — `_keep_coeff(cont=2, p=x/(a**2*(x**2 - y**2)), sign=True)`**
+
+This just multiplies 2 by p: => 2*x/(a**2*(x**2 - y**2)).
+
+But note: original expression could factor denominator as a**2*(x-y)*(x+y). Does factor_terms factor further? `factor_terms` doesn't factor polynomials (except gcd), so likely no factorization of x**2-y**2 happens. Actually in the `p.is_Add` step we saw gcd_terms called, but here p is not Add initially, it’s Mul, so we don’t do gcd_terms on denominator except when doing `do` recursively — denominator's inside is `a**2*(x**2 - y**2)` — which is Mul, not Add, so `do` on it doesn't factor x**2-y**2 except when processing the Add (x**2-y**2) but in that case gcd_terms had no effect (since no common factor besides 1). It remains x**2-y**2.
+
+So final is `2*x/(a**2*(x**2 - y**2))`. That’s same structure as input? Input was `2*x/(a**2*x**2 - a**2*y**2)`. But note denominator was expanded in input: a**2*x**2 - a**2*y**2. Our output is factored by a**2 → a**2*(x**2 - y**2). The `factor_terms` function is meant to factor common terms in sums.
+
+Wait — Let's check original expr again: `2*x/(a**2*x**2 - a**2*y**2)`. Denominator is Add: (a**2*x**2 - a**2*y**2).  
+But we didn’t process that denominator directly as an Add in the top-level do?  
+Actually top-level do got expr = Mul(2, x, Pow(Add(a**2*x**2, -a**2*y**2), -1)).  
+When applying as_content_primitive: content 2? Yes, 2. p = x/(a**2*x**2 - a**2*y**2).
+
+Then p.args = (x, (a**2*x**2 - a**2*y**2)**(-1)). p is Mul, so we do each:
+
+- do(x) → x.
+- do((a**2*x**2 - a**2*y**2)**(-1)) → this is Pow → args = (a**2*x**2 - a**2*y**2, -1). Now do(a**2*x**2 - a**2*y**2):
+
+It’s Add: as_content_primitive:  
+a**2*x**2 - a**2*y**2 → factor a**2? Content? a is not rational, so content = 1? Maybe not, could it pull a**2? as_content_primitive pulls only Rational content; here no rational besides 1, so content=1, primitive same.
+
+Then since p is Add: list_args = [a**2*x**2, -a**2*y**2]. Check sign extraction: coefficients 1 and -1: can extract -1 from both → yes, so cont = -1, list_args=[-a**2*x**2, a**2*y**2]? Wait careful: for `a**2*x**2` extract_multiplicatively(-1) gives -a**2*x**2 (not None). For `-a**2*y**2` extract -1 gives a**2*y**2. So all not None → cont=-1, list_args negated: [-a**2*x**2, a**2*y**2].
+
+special dict empty (no Mul exponents weird). p=Add(-a**2*x**2 + a**2*y**2).  
+Now gcd_terms(p, isprimitive=True): This will factor common a**2: gcd_terms returns a**2*(-x**2 + y**2) = -a**2*(x**2 - y**2).
+
+So after gcd_terms: p = -a**2*(x**2 - y**2). cont was -1 from earlier => _keep_coeff(-1, p): -1 * (-a**2*(x**2 - y**2)) = a**2*(x**2 - y**2).  
+
+So do(a**2*x**2 - a**2*y**2) = a**2*(x**2 - y**2) — factor a**2 out.
+
+Now the Pow was (that)**(-1) → do returns (a**2*(x**2 - y**2))**(-1) = 1/(a**2*(x**2 - y**2)).
+
+Thus p_done (Mul) = x * 1/(a**2*(x**2 - y**2)) = x/(a**2*(x**2 - y**2)).
+
+Finally _keep_coeff(cont=2, p) → 2*x/(a**2*(x**2 - y**2)).
+
+---
+
+**Step 6 — Final result**  
+So `factor_terms` factors out a**2 from the denominator:  
+Original: 2*x/(a**2*x**2 - a**2*y**2)  
+Result: 2*x/(a**2*(x**2 - y**2)).
+
+That can be written as `2*x/(a**2*x**2 - a**2*y**2)` in factored form? Wait the denominator is now factored — maybe SymPy keeps it expanded? No, gcd_terms yielded factored form a**2*(x**2-y**2), so output is `2*x/(a**2*(x**2 - y**2))`.
+
+But in JSON output, we need string representation. SymPy's str() of that is `2*x/(a**2*(x**2 - y**2))`.
+
+---
+
+So output is `"2*x/(a**2*(x**2 - y**2))"`.
+
+---
+
+[OUTPUT]
+```
+{
+    "output": "2*x/(a**2*(x**2 - y**2))"
+}
+```
+[/OUTPUT]

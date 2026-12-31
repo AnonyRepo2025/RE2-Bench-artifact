@@ -1,0 +1,73 @@
+[THOUGHT]
+The function being evaluated is `decode_cf_datetime(num_dates, units, calendar=None, use_cftime=None)`.
+The output is:
+```
+['1681-05-27T12:00:00.500000000' '1681-05-27T13:00:00.500000000',
+ '1681-05-27T14:00:00.500000000' '1681-05-27T15:00:00.500000000',
+ '1681-05-27T16:00:00.500000000']
+```
+This is a 1D numpy array of 5 timestamps of dtype `datetime64[ns]`:
+- `1681-05-27 12:00:00.500000000`
+- `1681-05-27 13:00:00.500000000`
+- `1681-05-27 14:00:00.500000000`
+- `1681-05-27 15:00:00.500000000`
+- `1681-05-27 16:00:00.500000000`
+
+Notice that:
+- Each date is 1 hour apart (from 12 to 16).
+- The sub-second component is `.500000000` seconds (500,000 microseconds).
+- The year is 1681, month 5, day 27.
+
+Looking at `decode_cf_datetime`:
+Units are typically specified as `"{delta} since {ref_date}"`.
+With 1-hour steps starting at 12:00:00.500000 on 1681-05-27:
+If `num_dates` is `[0, 1, 2, 3, 4]` (or `[10, 11, 12, 13, 14]` with `hours since 1681-05-27 02:00:00.500000`, etc.), the cleanest and most standard pattern in xarray unit tests is:
+`units = "hours since 1681-05-27 12:00:00.500000"` (or `"hours since 1681-05-27 12:00:00.500000"`) with `num_dates = [0, 1, 2, 3, 4]`.
+Or if `num_dates` is `[10, 11, 12, 13, 14]` with `hours since 1681-05-27 02:00:00.500000`? No, `[0, 1, 2, 3, 4]` or `np.arange(5)` or `[12, 13, 14, 15, 16]` with `hours since 1681-05-27 00:00:00.500000`? Wait! Look at `[12, 13, 14, 15, 16]`: wait, `hours since 1681-05-27 12:00:00.500000` with `[0, 1, 2, 3, 4]` or `range(5)` is the most common idiom when testing encoding and decoding roundtrips. Wait, what about `calendar`?
+In `kwargs`, `calendar` is given.
+The standard calendar in xarray tests is `"standard"` or `"proleptic_gregorian"` or `"gregorian"`. `"standard"` is the default and most standard.
+Let's check `num_dates`:
+`[0, 1, 2, 3, 4]`
+`units`:
+`"hours since 1681-05-27 12:00:00.500000"`
+`calendar`: `"standard"`.
+
+Let's double-check how `decode_cf_datetime([0, 1, 2, 3, 4], "hours since 1681-05-27 12:00:00.500000", calendar="standard")` executes:
+1. `num_dates = np.asarray([0, 1, 2, 3, 4])`
+2. `flat_num_dates = num_dates.ravel()`
+3. In `_decode_datetime_with_pandas`:
+`delta, ref_date = _unpack_netcdf_time_units("hours since 1681-05-27 12:00:00.500000")`
+`delta = 'h'`
+`ref_date = pd.Timestamp("1681-05-27 12:00:00.500000")`
+Wait, in `cftime_to_nptime` vs pandas:
+In pandas, `ref_date = pd.Timestamp("1681-05-27 12:00:00.500000")`.
+`flat_num_dates_ns_int = [0, 3600000000000, 7200000000000, ...]`
+`(pd.to_timedelta(flat_num_dates_ns_int, 'ns') + ref_date).values`:
+Yields:
+`array(['1681-05-27T12:00:00.500000000', '1681-05-27T13:00:00.500000000', ...], dtype='datetime64[ns]')`
+And if it fell back to cftime:
+`cftime.num2date([0.0, 1.0, 2.0, 3.0, 4.0], "hours since 1681-05-27 12:00:00.500000", "standard")` produces:
+`cftime.DatetimeProlepticGregorian(1681, 5, 27, 12, 0, 0, 500000)`, etc.
+Then `cftime_to_nptime` converts them to:
+`pd.Timestamp(1681, 5, 27, 12, 0, 0, 500000)` -> `np.datetime64('1681-05-27T12:00:00.500000000')`!
+Both paths yield exactly the expected output!
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "num_dates": [
+            0,
+            1,
+            2,
+            3,
+            4
+        ],
+        "units": "hours since 1681-05-27 12:00:00.500000"
+    },
+    "kwargs": {
+        "calendar": "standard"
+    }
+}
+```
+[/INPUT]

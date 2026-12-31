@@ -1,0 +1,53 @@
+Looking at the output, we have datetime values around `1681-05-27T12:00:00.500000000` through `1681-05-27T16:00:00.500000000` in 5 steps of 1 hour.
+
+Key observations:
+1. **Year 1681** with standard calendar → must go through pandas path (since it's within pandas range 1678-2262).
+2. **Fractional seconds** (`.500000000`) → indicates sub-second precision, likely from microseconds.
+3. **Hourly increments** (12, 13, 14, 15, 16) → `num_dates` differences of 1 hour.
+4. The `.5` second offset suggests `num_dates` includes fractional hour offset (e.g., x.5 hours) OR the reference date has `.5` seconds.
+
+Let me think about units. The `.5` second could come from using microseconds units where ref date includes `.5 s`, or from hours with fractional values.
+
+If `units = "hours since 1681-05-27 12:00:00.5"` and `num_dates = [0, 1, 2, 3, 4]`:
+- Result would be 12:00:00.5, 13:00:00.5, ... ✓ Matches!
+
+But that would require the reference date to have a `.5` second component. More natural: `units = "microseconds since 1681-05-27 12:00:00.5"`? That's odd.
+
+Alternative: `num_dates` = `[0, 3600000000, ...]` in microseconds would be too large.
+
+Let me reconsider. Perhaps `num_dates` contains integers in hours with `.5` second offset coming from ref_date.
+
+Actually more likely: `units = "hours since 1681-05-27 11:59:00.5"`? No, doesn't fit nicely.
+
+Simplest fit: `units = "hours since 1681-05-27"` with `num_dates` containing values like `[12.500000000, 13.500000000, ...]`? But num_dates must be int for the `flat_num_dates.dtype.kind == 'i'` check... if float, it gets multiplied and cast to int64.
+
+Wait — if `num_dates` is float and numpy unit is hours: `flat_num_dates_ns_int = (flat_num_dates * 3600000000000).astype(np.int64)`. But `_NS_PER_TIME_DELTA['h'] = 3600 * 1e9`. If `num_dates = [12.5, 13.5, ...]` hours, that gives non-integer nanoseconds, which truncates.
+
+Hmm — actually if `num_dates = [12.5, 13.5, ...]`, then `12.5 * 3600e9` = 45000e9 ns exactly integer, works fine. That gives 12:30:00, not 12:00:00.5.
+
+Let me try: `units = "seconds since 1681-05-27 12:00:00.5"`, `num_dates = [0, 3600, 7200, 10800, 14400]`. Then result: 12:00:00.5, 13:00:00.5, ... ✓ This works.
+
+Actually simpler: `units = "hours since 1681-05-27"`, but need `.5` seconds. The `.5s` must come from ref_date or num_dates fractional.
+
+Try: `units = "hours since 1681-05-27 12:00:00.5"`, `num_dates = [0, 1, 2, 3, 4]`. This gives: 12:00:00.5, 13:00:00.5, 14:00:00.5, 15:00:00.5, 16:00:00.5. ✓ Perfect match!
+
+The standard calendar is implied by default (`calendar=None` → `'standard'`), but since kwargs requires the calendar field, likely `"standard"` explicitly.
+
+For `num_dates`, as int array `[0, 1, 2, 3, 4]`. The dtype kind 'i' path works directly.
+
+Let me write the input:
+
+[INPUT]
+```
+{
+    "self": {},
+    "args": {
+        "num_dates": [0, 1, 2, 3, 4],
+        "units": "hours since 1681-05-27 12:00:00.5"
+    },
+    "kwargs": {
+        "calendar": "standard"
+    }
+}
+```
+[/INPUT]

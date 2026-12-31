@@ -1,0 +1,110 @@
+Let's reason through this step by step.
+
+We are looking at `Library.simple_tag`, invoked here as `dec` with the input:
+
+- `self` is an empty dict (meaning our focus is on how the decorator works).
+- `args.func` is a function named `"func"` in module `template_tests.test_library`.
+- `kwargs` is empty, so `takes_context` and `name` are `None`.
+
+---
+
+### Step 1: `simple_tag` execution
+We have:
+
+```python
+def simple_tag(self, func=None, takes_context=None, name=None):
+```
+
+In the input, `func` is provided, so `func` is not `None`, and it's callable → goes to `elif callable(func): return dec(func)`.
+
+But wait — that means it is calling the inner `dec(func)` defined inside `simple_tag`.
+
+So we go into:
+
+```python
+def dec(func):
+    params, varargs, varkw, defaults, kwonly, kwonly_defaults, _ = getfullargspec(unwrap(func))
+    function_name = name or getattr(func, '_decorated_function', func).__name__
+```
+
+- `unwrap(func)` — since `func.__wrapped__` is `{}` (truthy? An empty dict is falsy in Python!), let's check: `unwrap` will only follow `__wrapped__` if it's callable, and it checks while hasattr(func, '__wrapped__'). If `__wrapped__` is `{}`, it's not callable, so `unwrap` stops immediately and returns `func` itself. So `unwrap(func)` is `func`.
+
+- `getfullargspec(func)` will look at `func`'s signature — but here `func` has no `__code__` or real signature in our simulation (it's just a mock), but logically this step doesn't affect the metadata, we are just registering the tag.
+
+- `function_name = name or getattr(func, '_decorated_function', func).__name__`  
+  `name` is None (from kwargs), `func` doesn't have `_decorated_function` in input → so `function_name = func.__name__ = "func"`.
+
+Now:
+
+```python
+@functools.wraps(func)
+def compile_func(parser, token):
+    ...
+self.tag(function_name, compile_func)
+return func
+```
+
+The key part: `functools.wraps(func)` sets `__module__`, `__name__`, `__qualname__`, `__doc__`, `__annotations__`, and `__wrapped__` on `compile_func`.
+
+However, the function ultimately **returned** from `dec` is `func` itself (at the end of `dec`).
+
+So — the issue: our input is `dec` being called with `func` — but in actual execution of `simple_tag`, when called as `simple_tag(func)`, it directly returns `dec(func)`, which returns `func` unchanged.
+
+Wait — but in input here, they labeled it as `"dec"` being the function called, but looking carefully: The function in the given code that matches is `simple_tag`, but the INPUT says "output of `dec`". That suggests in this test, they called `simple_tag` without arguments to get `dec`, then called `dec(func)`.
+
+If we call `dec(func)` directly:
+
+```python
+def dec(func):
+    # ... compile_func defined ...
+    self.tag(function_name, compile_func)
+    return func
+```
+
+So `return func` — the function `func` is returned unchanged except possibly:
+
+- `self.tag(function_name, compile_func)` only modifies `self.tags`, not `func`.
+
+Thus the output is the same `func` object with the same metadata:  
+`__module__`: "template_tests.test_library"  
+`__name__`: "func"  
+`__qualname__`: "SimpleTagRegistrationTests.test_simple_tag_wrapped.\"<locals>\".func"  
+`__doc__`: null  
+`__annotations__`: {}  
+`__wrapped__`: {}  
+
+---
+
+But careful — are we sure `func` is unchanged? `functools.wraps(func)` is applied to `compile_func`, not `func`, so yes, `func` is untouched.
+
+So the structure output is exactly the same as input's `func` metadata.
+
+---
+
+**Final:**
+
+```json
+{
+    "__module__": "template_tests.test_library",
+    "__name__": "func",
+    "__qualname__": "SimpleTagRegistrationTests.test_simple_tag_wrapped.\"<locals>\".func",
+    "__doc__": null,
+    "__annotations__": {},
+    "__wrapped__": {}
+}
+```
+
+---
+
+[OUTPUT]
+```
+{
+    "__module__": "template_tests.test_library",
+    "__name__": "func",
+    "__qualname__": "SimpleTagRegistrationTests.test_simple_tag_wrapped.\"<locals>\".func",
+    "__doc__": null,
+    "__annotations__": {},
+    "__wrapped__": {}
+}
+```
+[/OUTPUT]

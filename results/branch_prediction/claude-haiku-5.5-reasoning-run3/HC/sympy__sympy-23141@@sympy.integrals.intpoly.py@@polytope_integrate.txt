@@ -1,0 +1,124 @@
+[THOUGHT]
+**Setup:** `clockwise` defaults to False, `poly` is a `Polygon`, and `max_degree=3`.
+
+**Lines 13-24:**
+- Line 14: `clockwise` is False, so the branch is not taken → N. Line 15 is inside it and never reached, so it gets no entries.
+- Line 21: `isinstance(poly, Polygon)` is True → Y. The `elif` on line 24 is skipped, so it gets no entries.
+
+**Lines 35-44:** These are all in the non-Polygon `elif`/`else` paths, so none are reached.
+
+**Lines 48-50:**
+- Line 48: `max_degree` is 3, not None → Y.
+- Line 50: `expr` is a list, not None → Y.
+
+**Loop on lines 52-56:** There are 6 expressions: `1, x, y, x*y, x**2*y, x*y**2`.
+- Line 54: `len(_) == 1 and not _.popitem()[0]`. Each decomposition is a single monomial whose key is nonzero (1, x, y, ...), so `not key` is False. The condition is False for all 6 → N each time.
+- Line 56: `Poly(e).total_degree() <= 3`. The degrees are 0, 1, 1, 2, 3, 3, all ≤ 3 → Y each time.
+
+**Line 60:** `expr` is a list, so `not isinstance(expr, list)` is False and the condition is False → N.
+
+**Line 63:** For a 2D polygon, `hp_params[0][0]` is a 2-component normal, so `len == 3` is False → N. Line 66 is therefore taken → Y.
+
+**Line 69:** `expr` is not None → the condition is False → N.
+
+**Loop on lines 72-84:** The `result` dict starts empty, so for each of the 6 polynomials:
+- Line 74: `poly not in result` → True → Y each time.
+- Line 75: `poly.is_zero` is False for all of them → N each time. The zero-branch body (lines 76-77) is never executed.
+
+**Lines 85-90:** `return result` on line 85 exits the function, so lines 87-90 are never reached.
+
+[/THOUGHT]
+
+[ANSWER]
+1   from functools import cmp_to_key
+2   from sympy.abc import x, y, z
+3   from sympy.core import S, diff, Expr, Symbol
+4   from sympy.core.sympify import _sympify
+5   from sympy.geometry import Segment2D, Polygon, Point, Point2D
+6   from sympy.polys.polytools import LC, gcd_list, degree_list, Poly
+7   from sympy.simplify.simplify import nsimplify
+8   from sympy.plotting.plot import Plot, List2DSeries
+9   from sympy.plotting.plot import plot3d, plot
+10  
+11  
+12  
+13  def polytope_integrate(poly, expr=None, *, clockwise=False, max_degree=None):
+14      if clockwise: ## [BRANCH]taken=['N'][/BRANCH]
+15          if isinstance(poly, Polygon): ## [BRANCH]taken=[][/BRANCH]
+16              poly = Polygon(*point_sort(poly.vertices), evaluate=False)
+17          else: ## [BRANCH]taken=[][/BRANCH]
+18              raise TypeError("clockwise=True works for only 2-Polytope"
+19                              "V-representation input")
+20  
+21      if isinstance(poly, Polygon): ## [BRANCH]taken=['Y'][/BRANCH]
+22          hp_params = hyperplane_parameters(poly)
+23          facets = poly.sides
+24      elif len(poly[0]) == 2: ## [BRANCH]taken=[][/BRANCH]
+25          plen = len(poly)
+26          if len(poly[0][0]) == 2:
+27              intersections = [intersection(poly[(i - 1) % plen], poly[i],
+28                                            "plane2D")
+29                               for i in range(0, plen)]
+30              hp_params = poly
+31              lints = len(intersections)
+32              facets = [Segment2D(intersections[i],
+33                                  intersections[(i + 1) % lints])
+34                        for i in range(0, lints)]
+35          else: ## [BRANCH]taken=[][/BRANCH]
+36              raise NotImplementedError("Integration for H-representation 3D"
+37                                        "case not implemented yet.")
+38      else: ## [BRANCH]taken=[][/BRANCH]
+39          vertices = poly[0]
+40          facets = poly[1:]
+41          hp_params = hyperplane_parameters(facets, vertices)
+42  
+43          if max_degree is None:
+44              if expr is None: ## [BRANCH]taken=[][/BRANCH]
+45                  raise TypeError('Input expression must be a valid SymPy expression')
+46              return main_integrate3d(expr, facets, vertices, hp_params)
+47  
+48      if max_degree is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+49          result = {}
+50          if expr is not None: ## [BRANCH]taken=['Y'][/BRANCH]
+51              f_expr = []
+52              for e in expr:
+53                  _ = decompose(e)
+54                  if len(_) == 1 and not _.popitem()[0]: ## [BRANCH]taken=['N','N','N','N','N','N'][/BRANCH]
+55                      f_expr.append(e)
+56                  elif Poly(e).total_degree() <= max_degree: ## [BRANCH]taken=['Y','Y','Y','Y','Y','Y'][/BRANCH]
+57                      f_expr.append(e)
+58              expr = f_expr
+59  
+60          if not isinstance(expr, list) and expr is not None: ## [BRANCH]taken=['N'][/BRANCH]
+61              raise TypeError('Input polynomials must be list of expressions')
+62  
+63          if len(hp_params[0][0]) == 3: ## [BRANCH]taken=['N'][/BRANCH]
+64              result_dict = main_integrate3d(0, facets, vertices, hp_params,
+65                                             max_degree)
+66          else: ## [BRANCH]taken=['Y'][/BRANCH]
+67              result_dict = main_integrate(0, facets, hp_params, max_degree)
+68  
+69          if expr is None: ## [BRANCH]taken=['N'][/BRANCH]
+70              return result_dict
+71  
+72          for poly in expr:
+73              poly = _sympify(poly)
+74              if poly not in result: ## [BRANCH]taken=['Y','Y','Y','Y','Y','Y'][/BRANCH]
+75                  if poly.is_zero: ## [BRANCH]taken=['N','N','N','N','N','N'][/BRANCH]
+76                      result[S.Zero] = S.Zero
+77                      continue
+78                  integral_value = S.Zero
+79                  monoms = decompose(poly, separate=True)
+80                  for monom in monoms:
+81                      monom = nsimplify(monom)
+82                      coeff, m = strip(monom)
+83                      integral_value += result_dict[m] * coeff
+84                  result[poly] = integral_value
+85          return result
+86  
+87      if expr is None:
+88          raise TypeError('Input expression must be a valid SymPy expression')
+89  
+90      return main_integrate(expr, facets, hp_params)
+91  
+[/ANSWER]

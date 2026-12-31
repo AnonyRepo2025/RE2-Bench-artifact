@@ -1,0 +1,85 @@
+We need `_eval_is_zero_infinite_helper` to return `(False, False)`.  
+That result occurs when:
+- We have seen at least one argument that is known not zero (`is_zero is False`), never saw any `is_zero` True or None before an infinite.
+- We have seen at least one argument that is known not infinite (`is_infinite is False`), never saw any infinite True or None before a zero.
+
+In the loop logic:
+- The function checks each arg.
+- If arg.is_zero is True → check if seen_infinite is not False (if we previously saw infinite = True or None, return (None,None)), else set seen_zero = True.
+- If arg.is_infinite is True → check if seen_zero is not False (i.e., zero = True or None), else set seen_infinite = True.
+- Otherwise (generic case), if seen_zero is False and arg.is_zero is None → may return (None, None) depending on seen_infinite; and similar for infinite.
+
+Since the output is (False, False), that means by the end of the loop:
+- seen_zero = False → never set True, never set None (because that would return (None,None) in some scenario).
+- seen_infinite = False → likewise never True or None at final return.
+
+So each arg must have is_zero = False and is_infinite = False?? Wait: The “else” branch also triggers if arg.is_zero is False and arg.is_infinite is False. Let's check:
+
+If arg.is_zero is False, then the first condition `a.is_zero` is False so skip. Then elif a.is_infinite: if it’s False, skip. Then else: if seen_zero is False and a.is_zero is None → no (since is_zero is False). If seen_infinite is False and a.is_infinite is None → no (is_infinite is False). So all checks skipped, seen_zero/seen_infinite stay as before.
+
+Initially: seen_zero = seen_infinite = False.  
+If all args have is_zero = False and is_infinite = False, we never enter any `if` that changes seen_zero or seen_infinite to True or None. At the end, they’re still False, False → matches output.
+
+Thus simplest simulation: each arg has is_zero = False and is_infinite = False.
+
+Sympy `Mul` needs args where each is known nonzero and noninfinite. That can be e.g., Mul(2, 3) (numbers are nonzero finite). But: numbers: Integer(2) has is_zero=False, is_infinite=False, same for 3.  
+
+But: would Mul flatten into single arg? Mul(2,3) evaluates to 6 (a single Integer) usually unless evaluate=False. However the input is “self” to helper: can be any Mul instance. We need a Mul instance where .args gives elements with is_zero=False, is_infinite=False.
+
+Simplest: use symbols with assumptions nonzero=True, infinite=False → e.g., Symbol('x', nonzero=True, infinite=False) gives is_zero=False, is_infinite=False.  
+
+Could also use two such symbols: Mul(x, y, evaluate=False) where x,y have nonzero=True, infinite=False; then .args = (x,y) both have is_zero=False, is_infinite=False → output (False, False).
+
+But minimal: one arg is enough? Check loop: with 1 arg: x → is_zero=False, is_infinite=False → goes to else, no change to seen_zero/seen_infinite → final (False, False) ok. But can a Mul have a single arg? Yes if evaluate=False.
+
+Simplest representation in JSON: Any Mul object with args all known nonzero finite will do. But the “self” input should be serializable to JSON? Wait output is JSON, input is JSON structure. In example, they showed the input as JSON that could be actual object properties. But here self is a SymPy object — can’t fully serialize but they show XXX for whole self. We need to fill placeholders with plausible JSON. Possibly they expect a stub: like {"__class__": "Mul", "args": [...]}. But looking at structure: `"self": XXX` suggests just fill something plausible. The example had self as dict with attributes. For SymPy object we could fill something minimal: maybe a representation like {"args": [{"is_zero": false, "is_infinite": false}]}. But in example the input keys mirrored actual attributes of Python object. So maybe we can produce: {"args": [ ... ]} with each arg having is_zero: false, is_infinite: false.  
+
+But also: Mul._eval_is_zero_infinite_helper loops over self.args. So we can fake self as an object with .args having elements with is_zero/is_infinite attributes as False. So minimal: {"args": [{"is_zero": false, "is_infinite": false}]}.
+
+But wait: Checking logic: if that arg’s is_zero = False and is_infinite = False. Then both attributes accessed clearly: a.is_zero is False, a.is_infinite is False. That yields output (False, False).
+
+Could there be case with multiple args? If one arg has is_zero=None & is_infinite=False: let’s test: seen_zero=False initially. arg.is_zero=None → first if skip, elif is_infinite? False → skip, else: seen_zero is False and a.is_zero is None → True: check if seen_infinite is not False → seen_infinite is False so skip. Then seen_infinite is False and a.is_infinite is None → a.is_infinite is False → skip. So seen_zero stays False. Then next arg with is_zero=False is_infinite=False same as before → nothing changes. Output (False, False). So a None zero with infinite False is ok as long as later we don’t trigger checks? But let’s test risk: If first arg is_zero=None, is_infinite=False: seen_zero stays False, seen_infinite stays False. Still safe? Yes in this specific sequence. Possibly easier: just make all args is_zero=False is_infinite=False.
+
+I think simplest prediction: self is an object with args = [obj1], obj1.is_zero=False, obj1.is_infinite=False.
+
+Given example format, they output just the attributes possibly. But here those are attributes of elements of args, not of self directly. So we can structure self as: {"args": [{"is_zero": false, "is_infinite": false}]}.  
+
+But then in example they had `_given_basetemp` etc. directly. So here maybe self should be {"args": [...]} to match real Mul object's accessible attribute `args`.
+
+But they might want something more symbolic? Possibly any Mul known to be nonzero finite. But purely from output, I’ll produce minimal fake structure consistent with logic.
+
+Final answer:
+
+[INPUT]
+{
+    "self": {
+        "args": [
+            {
+                "is_zero": false,
+                "is_infinite": false
+            }
+        ]
+    },
+    "args": {},
+    "kwargs": {}
+}
+[/INPUT]
+
+[/THOUGHT]
+
+[INPUT]
+```
+{
+    "self": {
+        "args": [
+            {
+                "is_zero": false,
+                "is_infinite": false
+            }
+        ]
+    },
+    "args": {},
+    "kwargs": {}
+}
+```
+[/INPUT]

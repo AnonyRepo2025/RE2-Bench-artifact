@@ -1,0 +1,84 @@
+This is a large execution trace. Let me carefully work through the key steps.
+
+1. `_parallel_fit_estimator` is called with estimator being a `GaussianNB`-like object (has `priors` and `var_smoothing` params), X (150 samples, 2 features), y (3 classes: 0, 1, 2), sample_weight=None.
+
+2. Since `sample_weight is None`, it calls `estimator.fit(X, y)`.
+
+3. This routes to `GaussianNB.fit(X, y, sample_weight=None)`:
+   - `X, y = check_X_y(X, y)` -> X becomes float array (150,2), y becomes 1D array of 150 ints.
+   - Returns `self._partial_fit(X, y, np.unique(y), _refit=True, sample_weight=None)`.
+   - `np.unique(y)` = [0, 1, 2].
+
+4. Inside `_partial_fit`:
+   - `X, y = check_X_y(X, y)` again.
+   - sample_weight is None -> skip.
+   - `self.epsilon_ = self.var_smoothing * np.var(X, axis=0).max()`.
+     - var_smoothing = 1e-09.
+     - Need np.var(X, axis=0) column variances. X has 150 samples, 2 features. This is the iris dataset (first 2 features). Column variances are known approximately: sepal length variance ≈ 0.6856, sepal width variance ≈ 0.19. Max ≈ 0.6856.
+     - epsilon_ = 1e-09 * 0.6856 ≈ 6.856e-10.
+   - `_refit=True` -> `self.classes_ = None`.
+   - `_check_partial_fit_first_call(self, classes=[0,1,2])`:
+     - `getattr(clf, 'classes_', None)` is None (was set to None), and classes is not None.
+     - `getattr(clf, 'classes_', None)` is not None? It was set to None, so it's None. So goes to else: `clf.classes_ = unique_labels(classes)` = array([0,1,2]), returns True.
+   - So returns True -> initialize `theta_`, `sigma_`, `class_count_` as zeros for 3 classes, 2 features.
+   - priors is None -> `class_prior_ = np.zeros(3)`.
+   - Then loop over unique_y = [0,1,2]:
+     - For each class, compute mean and variance of X for that class.
+   - This is the iris dataset with 2 features, 3 classes (50 each).
+
+Let me compute the per-class statistics. The iris dataset first two features (sepal length, sepal width), first 50 are setosa, next 50 versicolor, last 50 virginica.
+
+Setosa (class 0), sepal length mean ≈ 5.006, sepal width mean ≈ 3.428. But wait—the X here has values like [3.5 1.4], [3. 1.4]... these are not sepal length/width; they look like petal length/width (cm), which ranges 1-7 and 0.1-2.5. Actually the values are petal length and petal width. Petal length for setosa ~1.4-1.9, versicolor ~3-5.1, virginica ~4.5-6.9. Here first 50 values around 1.1-1.9 (setosa petal), next 50 around 3-5.1 (versicolor), last 50 around 4.5-6.9 (virginica). Yes, these are petal length and petal width.
+
+Setosa: petal length mean ≈ 1.464, petal width mean ≈ 0.244.
+Versicolor: petal length mean ≈ 4.26, petal width mean ≈ 1.326.
+Virginica: petal length mean ≈ 5.552, petal width mean ≈ 2.026.
+
+Variances:
+Setosa petal length var ≈ 0.0301, petal width var ≈ 0.0111.
+Versicolor petal length var ≈ 0.2208, petal width var ≈ 0.0396.
+Virginica petal length var ≈ 0.3046, petal width var ≈ 0.0754.
+
+After computing theta_ and sigma_ per class, then `self.sigma_[:, :] += self.epsilon_`.
+
+Then since priors is None: `class_prior_ = class_count_ / class_count_.sum()` = [50,50,50]/150 = [1/3, 1/3, 1/3].
+
+class_count_ = [50, 50, 50].
+
+theta_ = [[1.464, 0.244], [4.26, 1.326], [5.552, 2.026]] (approx).
+
+sigma_ = [[0.0301+eps, 0.0111+eps], [0.2208+eps, 0.0396+eps], [0.3046+eps, 0.0754+eps]].
+
+Now `fit` returns self. Then `_parallel_fit_estimator` returns estimator.
+
+Since the structure expects attribute values, note `name` and `theta` etc.
+
+Note: the fit call doesn't add `name` attribute. The structure lists only the attributes shown.
+
+Now let me output the results approximately. The exact expected values would be the computed means/variances. Since this is a prediction task, I'll use the known iris statistics for petal length/width.
+
+Actually, given the rounding in the data (1 decimal), exact values may differ slightly. Let me use standard values:
+
+Setosa: PL mean = 1.462, PW mean = 0.246 (standard is 1.464/0.244 but with 1-decimal data mean might be 1.464). Let's use 1.464 and 0.244.
+
+Versicolor: 4.26, 1.326.
+Virginica: 5.552, 2.026.
+
+Variances: Setosa PL 0.0301, PW 0.0111; Versicolor PL 0.2208, PW 0.0396; Virginica PL 0.3046, PW 0.0754.
+
+epsilon_ ≈ 6.856e-10.
+
+[OUTPUT]
+```
+{
+    "priors": null,
+    "var_smoothing": 1e-09,
+    "epsilon_": 6.856e-10,
+    "classes_": [0, 1, 2],
+    "theta_": [[1.464, 0.244], [4.26, 1.326], [5.552, 2.026]],
+    "sigma_": [[0.0301, 0.0111], [0.2208, 0.0396], [0.3046, 0.0754]],
+    "class_count_": [50.0, 50.0, 50.0],
+    "class_prior_": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
+}
+```
+[/OUTPUT]

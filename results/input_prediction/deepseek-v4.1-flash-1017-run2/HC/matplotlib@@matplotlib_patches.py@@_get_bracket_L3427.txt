@@ -1,0 +1,154 @@
+We need to infer the inputs to `_get_bracket` given its output.  
+
+The output is:
+```
+vertices_arrow = [
+    [363.0020718742162, 304.4117647058823],
+    [358.0020718742162, 304.4117647058823],
+    [358.0020718742162, 354.4117647058823],
+    [363.0020718742162, 354.4117647058823]
+]
+codes_arrow = [1, 2, 2, 2]
+```
+
+---
+
+Looking at `_get_bracket` logic:
+
+1. Input `(x0, y0, x1, y1, width, length, angle)`.
+2. Computes `cos_t, sin_t` based on direction from `(x0, y0)` to `(x1, y1)`? Wait—the call is:
+
+```python
+cos_t, sin_t = get_cos_sin(x1, y1, x0, y0)
+```
+
+Since `get_cos_sin(x0, y0, x1, y1)` computes direction from first to second point, here the first point is `(x1, y1)`, second is `(x0, y0)`. That means direction vector is `(x0 - x1, y0 - y1)`.  
+
+But wait—maybe they reversed purpose so that this bracket attaches to `(x0, y0)` pointing back to `(x1, y1)`? We’ll see.
+
+Then:
+```
+x1b, y1b, x2b, y2b = get_normal_points(x0, y0, cos_t, sin_t, width)
+```
+This gives two points perpendicular to direction at `(x0, y0)` with distance `width`.
+
+Then:
+```
+dx, dy = length * cos_t, length * sin_t
+```
+Shift by `length` along direction (`cos_t, sin_t`).
+
+Then vertices_arrow:
+- First vertex: `(x1b + dx, y1b + dy)`
+- Second: `(x1b, y1b)`
+- Third: `(x2b, y2b)`
+- Fourth: `(x2b + dx, y2b + dy)`
+
+---
+
+We have final coordinates. Suppose angle=0 (no rotation), so the transform step does nothing.  
+
+From `get_normal_points(cx, cy, cos_t, sin_t, length)`:
+- If `length` is zero, we get return of `(cx, cy, cx, cy)`—not our case.
+- Else `cos_t1 = sin_t`, `sin_t1 = -cos_t`, so a 90° clockwise rotation of `(cos_t, sin_t)`.
+- `cos_t2 = -sin_t`, `sin_t2 = cos_t`, 90° counterclockwise.
+- Two points are:
+  `(cx + width * sin_t, cy - width * cos_t)`
+  `(cx - width * sin_t, cy + width * cos_t)`
+
+Our first point in output: `(363.002..., 304.411...)` = `(x1b + dx, y1b + dy)`.
+Our second point: `(358.002..., 304.411...)` = `(x1b, y1b)`.
+
+Difference: dx = 5.0, dy = 0.0. So cos_t = 1, sin_t = 0? But dx=5=length*cos_t, dy=0=length*sin_t. That implies sin_t=0. If sin_t=0 and cos_t=1, then direction from (x1,y1) to (x0,y0) is along +x axis.
+
+Because direction = (x0-x1, y0-y1), normalized = (1,0). So x0 > x1, y0 = y1.
+
+From get_cos_sin(x1,y1,x0,y0):  
+dx = x0 - x1 = positive, dy = 0. d=positive. cos_t=1, sin_t=0.
+
+Good.
+
+Now get_normal_points(x0, y0, 1, 0, width):
+cos_t1=0, sin_t1=-1, so point1 = (x0 + width*0, y0 + width*(-1)) = (x0, y0-width).
+cos_t2=0, sin_t2=1, so point2 = (x0 + width*0, y0 + width*1) = (x0, y0+width).
+
+So x1b=x0, y1b=y0-width.  
+x2b=x0, y2b=y0+width.
+
+Now in output, second vertex (x1b,y1b) = (358.002,304.41), so x0=358.002, y0-width=304.41.
+
+Fourth vertex (x2b+dx, y2b+dy) = (363.002,354.41).  
+x2b=x0=358.002, so x2b+dx=363.002 => dx=5.0. length=5 (since cos_t=1). dy=0, so y2b=354.41.
+
+But y2b = y0+width = 354.41. Also y1b=y0-width=304.41. Subtract: (y0+width) - (y0-width) = 2*width = 50.0 => width=25.0. Then y0=304.41+25=329.41.
+
+Check y2b=329.41+25=354.41 correct.
+
+---
+
+x1 (input) : cos_t=1 means x0-x1>0. Could be any, but maybe we also have x1 from? We only need x1,y1 to get direction. This bracket is at (x0,y0)=(358.002,329.41). For direction (1,0), x1 can be any less than 358.002; but since it's not in output, maybe we can pick something that fits typical: perhaps x1=353.002 (same dx=5?), dx_calc= x0-x1. get_cos_sin normalizes; but length along normal unaffected. But dx(=length*cos_t)=5 independent of original distance (x0-x1) aside from cos_t=1 constraint. Actually cos_t=1 means direction exactly +x, so y0=y1, x0>x1. x1,y1 not determined exactly. But perhaps from context, x1=353.002, y1=329.41(same as y0). Doesn't matter much; we just need consistent.
+
+Could be x1=353.002 (if x0-x1=5). But dx in vertices is length=5, unrelated to original distance between (x0,y0) and (x1,y1) except direction. So no constraint except y0=y1, x0>x1. So choose simple: maybe x1=x0-1=357.002, y1=329.41.
+
+But perhaps could use integers? Anyway.
+
+---
+
+width=25, length=5, angle=0.
+
+Now the `self` part: These parameters are probably from an arrow style where head_length=0.4, head_width=0.2 etc (default). But maybe not default; possibly passed. But in output we don't know arrow type. But default in __init__: fillbegin=fillend=False, arrow='-', meaning no heads. But brackets or not? Possibly bracket only if arrow string has '[' or ']'. But not given.
+
+Given defaults maybe: head_length=0.4, head_width=0.2, widthA=1.0, widthB=1.0, lengthA=0.2, lengthB=0.2, angleA=0, angleB=0, scaleA=None, scaleB=None. But in our _get_bracket call, width=25, length=5 which don't match these. So head_length etc maybe irrelevant. We can set them to defaults because nothing else given.
+
+Also flags: _beginarrow_head, _beginarrow_bracket, _endarrow_head, _endarrow_bracket all False by default if arrow="-".
+
+But maybe they gave arrow with both brackets? But no clue, so plausible minimal: all false.
+
+---
+
+Only thing: angle=0 as implied.
+
+---
+
+Thus input:  
+
+self: default values with flags False.  
+args: x0=358.0020718742162, y0=329.4117647058823, x1=357.0020718742162, y1=329.4117647058823, width=25.0, length=5.0, angle=0.
+
+But possibly x1,y1 from earlier connection—maybe 353.002? But doesn’t matter.
+
+Given the precision, likely x1,y1 are (353.0020718742162, 329.4117647058823) making original segment length 5. Fine.
+
+---
+
+[INPUT]
+```json
+{
+    "self": {
+        "head_length": 0.4,
+        "head_width": 0.2,
+        "widthA": 1.0,
+        "widthB": 1.0,
+        "lengthA": 0.2,
+        "lengthB": 0.2,
+        "angleA": 0,
+        "angleB": 0,
+        "scaleA": null,
+        "scaleB": null,
+        "_beginarrow_head": false,
+        "_beginarrow_bracket": false,
+        "_endarrow_head": false,
+        "_endarrow_bracket": false
+    },
+    "args": {
+        "x0": 358.0020718742162,
+        "y0": 329.4117647058823,
+        "x1": 353.0020718742162,
+        "y1": 329.4117647058823,
+        "width": 25.0,
+        "length": 5.0,
+        "angle": 0
+    },
+    "kwargs": {}
+}
+```

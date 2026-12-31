@@ -1,0 +1,77 @@
+[THOUGHT]
+`expr` is sympified to `3 + I`, an `Add`. In `do`, `expr.as_content_primitive(...)` gives `cont = 1` and `p = 3 + I`. The `Add` arguments are ordered as `(3, I)`, and applying `do` to each leaves them unchanged, so `list_args = [3, I]`.
+
+The loop on line 47 iterates twice:
+- First iteration: `i = 0`, `a = 3`, `list_args = [3, I]`
+- Second iteration: `i = 1`, `a = I`, `list_args = [3, I]`
+
+No exponent meets the special condition, so `list_args` remains unchanged.
+[/THOUGHT]
+
+[ANSWER]
+1 from .add import Add
+2 from .mul import Mul, _keep_coeff
+3 from .basic import Basic
+4 from .expr import Expr
+5 from .sympify import sympify
+6 from .symbol import Dummy
+7 from sympy.utilities.iterables import (common_prefix, common_suffix,
+8         variations, iterable, is_sequence)
+9 from sympy.concrete.summations import Sum
+10 from sympy.integrals.integrals import Integral
+11 from .symbol import Dummy
+12 
+13 def factor_terms(expr: Expr | complex, radical=False, clear=False, fraction=False, sign=True) -> Expr:
+14     def do(expr):
+15         from sympy.concrete.summations import Sum
+16         from sympy.integrals.integrals import Integral
+17         is_iterable = iterable(expr)
+18 
+19         if not isinstance(expr, Basic) or expr.is_Atom:
+20             if is_iterable:
+21                 return type(expr)([do(i) for i in expr])
+22             return expr
+23 
+24         if expr.is_Pow or expr.is_Function or \
+25                 is_iterable or not hasattr(expr, 'args_cnc'):
+26             args = expr.args
+27             newargs = tuple([do(i) for i in args])
+28             if newargs == args:
+29                 return expr
+30             return expr.func(*newargs)
+31 
+32         if isinstance(expr, (Sum, Integral)):
+33             return _factor_sum_int(expr,
+34                 radical=radical, clear=clear,
+35                 fraction=fraction,
+36                 sign=sign)
+37 
+38         cont, p = expr.as_content_primitive(radical=radical, clear=clear)
+39         if p.is_Add:
+40             list_args = [do(a) for a in Add.make_args(p)]
+41 
+42             if not any(a.as_coeff_Mul()[0].extract_multiplicatively(-1) is None
+43                        for a in list_args):
+44                 cont = -cont
+45                 list_args = [-a for a in list_args]
+46 
+47             special = {}
+48             for i, a in enumerate(list_args):## [STATE]i=[0,1][/STATE] [STATE]a=[3,I][/STATE] [STATE]list_args=[[3,I],[3,I]][/STATE]
+49                 b, e = a.as_base_exp()
+50                 if e.is_Mul and e != Mul(*e.args):
+51                     list_args[i] = Dummy()
+52                     special[list_args[i]] = a
+53 
+54             p = Add._from_args(list_args)
+55             p = gcd_terms(p,
+56                 isprimitive=True,
+57                 clear=clear,
+58                 fraction=fraction).xreplace(special)
+59         elif p.args:
+60             p = p.func(
+61                 *[do(a) for a in p.args])
+62         rv = _keep_coeff(cont, p, clear=clear, sign=sign)
+63         return rv
+64     expr2 = sympify(expr)
+65     return do(expr2)
+[/ANSWER]
